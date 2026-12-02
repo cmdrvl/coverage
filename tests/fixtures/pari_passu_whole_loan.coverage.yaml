@@ -1,0 +1,14 @@
+schema_version: 1
+spec_id: cmbs.pari_passu.whole_loan.v1
+claim_type: exact_sum
+
+columns:
+  key: [canon_note_id]
+  weight: cut_off_balance
+
+thresholds:
+  universe:
+    complete_min: 0.995          # within 0.5% of declared whole loan
+    partial_min: 0.01            # known partial universe (never claim whole)
+    over_coverage_max: 1.005     # > 100.5% catches duplicate note counting
+    allow_unknown_universe: false

@@ -1,0 +1,337 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cmdrvl/coverage/blob/main/docs/coverage.report.v0.schema.json",
+  "title": "coverage.report.v0",
+  "description": "One coverage run. On a refusal, inputs and metrics are null, policy_signals is empty and refusal is set.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tool", "version", "outcome", "spec", "inputs", "metrics", "missing_sample", "policy_signals", "refusal"],
+  "properties": {
+    "tool": { "const": "coverage" },
+    "version": { "const": "coverage.report.v0" },
+    "outcome": { "enum": ["ADEQUATE", "PARTIAL", "INADEQUATE", "REFUSAL"] },
+    "spec": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "claim_type", "sha256"],
+          "properties": {
+            "id": { "type": "string" },
+            "claim_type": { "enum": ["exact_sum", "weighted_average", "market_estimate", "inventory_list"] },
+            "sha256": { "$ref": "#/$defs/sha256" }
+          }
+        }
+      ]
+    },
+    "inputs": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["observed", "universes", "declared_total", "declared_source", "columns", "locks"],
+          "properties": {
+            "observed": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["source", "content_hash", "rows"],
+              "properties": {
+                "source": { "type": "string" },
+                "content_hash": { "$ref": "#/$defs/sha256" },
+                "rows": { "$ref": "#/$defs/count" }
+              }
+            },
+            "universes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "source", "content_hash", "rows"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "source": { "type": "string" },
+                  "content_hash": { "$ref": "#/$defs/sha256" },
+                  "rows": { "$ref": "#/$defs/count" }
+                }
+              }
+            },
+            "declared_total": { "$ref": "#/$defs/decimal_or_null" },
+            "declared_source": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["source", "content_hash"],
+                  "properties": {
+                    "source": { "type": "string" },
+                    "content_hash": { "$ref": "#/$defs/sha256" }
+                  }
+                }
+              ]
+            },
+            "columns": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "universe_key", "value", "weight", "canon_status", "origin", "stratify_by"],
+              "properties": {
+                "key": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+                "universe_key": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+                "value": { "type": ["string", "null"] },
+                "weight": { "type": ["string", "null"] },
+                "canon_status": { "type": ["string", "null"] },
+                "origin": { "type": ["string", "null"] },
+                "stratify_by": { "type": ["string", "null"] }
+              }
+            },
+            "locks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["lockfile", "lock_hash"],
+                "properties": {
+                  "lockfile": { "type": "string" },
+                  "lock_hash": { "type": ["string", "null"] }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "metrics": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["universe", "rosters", "universe_agreement", "field_completeness", "sample_adequacy", "identity_resolution", "stratum_balance"],
+          "properties": {
+            "universe": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "basis", "observed_entities", "governing_universe", "claimed_universe_entities", "matched_entities",
+                "missing_entities", "extra_entities", "entity_coverage_ratio", "entity_coverage_interval", "observed_mass",
+                "declared_mass", "mass_coverage_ratio", "unexplained_gap", "over_coverage_delta", "universe_agreement_jaccard"
+              ],
+              "properties": {
+                "basis": { "enum": ["roster", "mass", "roster+mass", "unknown"] },
+                "observed_entities": { "$ref": "#/$defs/count" },
+                "governing_universe": { "type": ["string", "null"], "description": "The bound roster with the lowest confirmed coverage. The roster figures in this object are its figures." },
+                "claimed_universe_entities": { "$ref": "#/$defs/count_or_null" },
+                "matched_entities": { "$ref": "#/$defs/count_or_null" },
+                "missing_entities": { "$ref": "#/$defs/count_or_null" },
+                "extra_entities": { "$ref": "#/$defs/count_or_null" },
+                "entity_coverage_ratio": { "$ref": "#/$defs/share_or_null" },
+                "entity_coverage_interval": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/interval" }] },
+                "observed_mass": { "$ref": "#/$defs/decimal_or_null" },
+                "declared_mass": { "$ref": "#/$defs/decimal_or_null" },
+                "mass_coverage_ratio": { "type": ["number", "null"], "minimum": 0 },
+                "unexplained_gap": { "$ref": "#/$defs/decimal_or_null" },
+                "over_coverage_delta": { "$ref": "#/$defs/decimal_or_null" },
+                "universe_agreement_jaccard": { "$ref": "#/$defs/share_or_null" }
+              }
+            },
+            "rosters": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name", "claimed_universe_entities", "matched_entities", "missing_entities", "extra_entities",
+                  "entity_coverage_ratio", "entity_coverage_interval", "band", "missing_sample", "extra_sample"
+                ],
+                "properties": {
+                  "name": { "type": "string" },
+                  "claimed_universe_entities": { "$ref": "#/$defs/count" },
+                  "matched_entities": { "$ref": "#/$defs/count" },
+                  "missing_entities": { "$ref": "#/$defs/count" },
+                  "extra_entities": { "$ref": "#/$defs/count" },
+                  "entity_coverage_ratio": { "$ref": "#/$defs/share" },
+                  "entity_coverage_interval": { "$ref": "#/$defs/interval" },
+                  "band": { "enum": ["COMPLETE", "PARTIAL_KNOWN_MISSING", "INSUFFICIENT"] },
+                  "missing_sample": { "$ref": "#/$defs/keys" },
+                  "extra_sample": { "$ref": "#/$defs/keys" }
+                }
+              }
+            },
+            "universe_agreement": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["a", "b", "shared_entities", "only_in_a", "only_in_b", "jaccard", "only_in_a_sample", "only_in_b_sample"],
+                "properties": {
+                  "a": { "type": "string" },
+                  "b": { "type": "string" },
+                  "shared_entities": { "$ref": "#/$defs/count" },
+                  "only_in_a": { "$ref": "#/$defs/count" },
+                  "only_in_b": { "$ref": "#/$defs/count" },
+                  "jaccard": { "$ref": "#/$defs/share" },
+                  "only_in_a_sample": { "$ref": "#/$defs/keys" },
+                  "only_in_b_sample": { "$ref": "#/$defs/keys" }
+                }
+              }
+            },
+            "field_completeness": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["value_column", "non_null_count", "count_ratio", "mass_ratio"],
+                  "properties": {
+                    "value_column": { "type": "string" },
+                    "non_null_count": { "$ref": "#/$defs/count" },
+                    "count_ratio": { "$ref": "#/$defs/share" },
+                    "mass_ratio": { "$ref": "#/$defs/share_or_null" }
+                  }
+                }
+              ]
+            },
+            "sample_adequacy": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["n", "n_indep", "n_eff", "top_1_weight_share", "top_3_weight_share", "origin_missing_entities"],
+              "properties": {
+                "n": { "$ref": "#/$defs/count", "description": "Distinct entities that carry the value." },
+                "n_indep": { "$ref": "#/$defs/count_or_null", "description": "Connected components over shared origin ids. Entities with no origin count as one component." },
+                "n_eff": { "type": ["number", "null"], "minimum": 0, "description": "Kish effective sample size." },
+                "top_1_weight_share": { "$ref": "#/$defs/share_or_null" },
+                "top_3_weight_share": { "$ref": "#/$defs/share_or_null" },
+                "origin_missing_entities": { "$ref": "#/$defs/count_or_null" }
+              }
+            },
+            "identity_resolution": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["resolved_entities", "unresolved_entities", "ambiguous_entities"],
+                  "properties": {
+                    "resolved_entities": { "$ref": "#/$defs/count" },
+                    "unresolved_entities": { "$ref": "#/$defs/count" },
+                    "ambiguous_entities": { "$ref": "#/$defs/count" }
+                  }
+                }
+              ]
+            },
+            "stratum_balance": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["column", "zero_coverage_strata", "observed", "universes"],
+                  "properties": {
+                    "column": { "type": "string" },
+                    "zero_coverage_strata": { "$ref": "#/$defs/count_or_null" },
+                    "observed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["stratum", "observed_entities", "observed_mass"],
+                        "properties": {
+                          "stratum": { "type": ["string", "null"] },
+                          "observed_entities": { "$ref": "#/$defs/count" },
+                          "observed_mass": { "$ref": "#/$defs/decimal_or_null" }
+                        }
+                      }
+                    },
+                    "universes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["universe", "strata"],
+                        "properties": {
+                          "universe": { "type": "string" },
+                          "strata": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["stratum", "universe_entities", "matched_entities", "coverage_ratio"],
+                              "properties": {
+                                "stratum": { "type": ["string", "null"] },
+                                "universe_entities": { "$ref": "#/$defs/count" },
+                                "matched_entities": { "$ref": "#/$defs/count" },
+                                "coverage_ratio": { "$ref": "#/$defs/share" }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "missing_sample": { "$ref": "#/$defs/keys" },
+    "policy_signals": {
+      "oneOf": [
+        { "type": "object", "maxProperties": 0 },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "universe_band", "universe_agreement_band", "field_completeness_band",
+            "sample_adequacy_band", "stratum_balance_band", "identity_resolution_band"
+          ],
+          "properties": {
+            "universe_band": { "enum": ["COMPLETE", "PARTIAL_KNOWN_MISSING", "INSUFFICIENT", "OVER_COVERAGE", "UNKNOWN_UNIVERSE"] },
+            "universe_agreement_band": { "enum": ["AGREED", "CONFLICTED", "SINGLE_UNIVERSE", "NOT_APPLICABLE"] },
+            "field_completeness_band": { "enum": ["COMPLETE", "PARTIAL", "SPARSE", "NOT_APPLICABLE"] },
+            "sample_adequacy_band": { "enum": ["ADEQUATE", "THIN_SAMPLE", "CONCENTRATED", "INSUFFICIENT", "NOT_APPLICABLE"] },
+            "stratum_balance_band": { "enum": ["BALANCED", "SKEWED", "STRATUM_MISSING", "NOT_EVALUATED"] },
+            "identity_resolution_band": { "enum": ["CLEAN", "UNRESOLVED_PRESENT", "NOT_EVALUATED"] }
+          }
+        }
+      ]
+    },
+    "refusal": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message", "detail", "next_command"],
+          "properties": {
+            "code": { "type": "string", "pattern": "^E_[A-Z_]+$" },
+            "message": { "type": "string" },
+            "detail": { "type": "object" },
+            "next_command": { "type": ["string", "null"] }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "count": { "type": "integer", "minimum": 0 },
+    "count_or_null": { "type": ["integer", "null"], "minimum": 0 },
+    "share": { "type": "number", "minimum": 0, "maximum": 1 },
+    "share_or_null": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "interval": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/share" } },
+    "decimal_or_null": { "type": ["string", "null"], "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+    "keys": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "type": "string" },
+          { "type": "array", "minItems": 2, "items": { "type": "string" } }
+        ]
+      }
+    }
+  }
+}

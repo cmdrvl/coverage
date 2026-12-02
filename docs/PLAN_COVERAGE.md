@@ -486,3 +486,69 @@ coverage bdc_observed_canon.csv \
 1. **Phase 0 (Design & Prototype):** Validate `coverage.report.v0` and `policy_signals` against real `assess` policies using a lightweight prototype on CMBS pari passu and market-average test cases.
 2. **Phase 1 (Rust CLI v0):** Build `coverage` in Rust (`#![forbid(unsafe_code)]`, `cmdrvl-tabular` reader, exact decimal mass arithmetic, `lock.v0`, `BTreeMap` output, `witness`, `doctor`, `capabilities`, `operator.json`, golden tests, `assess` integration fixtures).
 3. **Phase 2 (Spine Integration):** Publish Homebrew formula (`cmdrvl/tap/coverage`), add `coverage` fixtures to `assess` and `pack`, and wire into `spine-rules` CI.
+
+---
+
+# Part III — v0 implementation status and decisions
+
+Parts I and II are the design. This part records what the v0 code does, where it departs from the text above, and how it settles points the design left open. Where this part and an earlier section disagree, this part describes the code.
+
+## Status
+
+Implemented (Phase 1): roster, mass and unknown-universe denominators; plural universes and their agreement; the canon unresolved interval; field completeness by count and mass; `n`, `n_eff`, `n_indep`, top-1 and top-3 share; stratum coverage; the six bands; `--lock`; witness, doctor, capabilities, `operator.json`, `--schema`, `--input-schema`.
+
+Not implemented:
+
+- **`--decoding`.** The flag is not accepted. A decoding report carries ancestry per claim, and the design does not say how a claim maps to an observed row. Origin ids come from a column (`--origin-col`) only. Tracked as a bead.
+- **Phase 0** (a prototype before the Rust build) was skipped. The band vocabulary was instead checked by running real v0 reports through the released `assess` with the policy in `tests/fixtures/market_claim.assess.yaml`.
+- **Phase 2**: no release, no Homebrew formula, no fixtures in `assess` or `pack`.
+
+## Departures from Parts I and II
+
+1. **A refusal's `outcome` is `"REFUSAL"`, not `null`.** This is the family convention (`cmdrvl-core`'s refusal envelope, and what `assess` and the spine-rules suite expect). On a refusal `metrics` and `inputs` are `null` and `policy_signals` is `{}`.
+2. **Four more refusal codes**: `E_IO` (a file cannot be read; a lockfile cannot be parsed), `E_UNREADABLE_TABLE` (not a table the reader understands), `E_BAD_CELL` (a null key or weight, a number that is not a plain decimal, an unknown canon status, a malformed origin list), `E_BAD_DENOMINATOR` (a declared total that is not a positive decimal).
+3. **Refusal guidance is in `refusal.detail.hint`.** `next_command` is always `null`: coverage cannot write a command that repairs a data file.
+4. **Example 1's report prints `"observed_mass": "310000000"`**, not `"310000000.00"`. Masses are printed in canonical decimal form (no trailing zeros), so the same quantity always prints the same way.
+5. **Example 4's stratum and field bands** are `NOT_EVALUATED` / `NOT_APPLICABLE`, since its spec has no such sections.
+
+## Decisions on open points
+
+**Which bands are evaluated.** Each `thresholds` section present in the spec is evaluated; an absent section gives `NOT_APPLICABLE` (or `NOT_EVALUATED` for strata and identity). `claim_type` is recorded in the report and does not change the evaluation.
+
+**What a spec must contain for the inputs bound.** These refuse with `E_BAD_SPEC`: a denominator bound with no `thresholds.universe`; a declared total with no weight column or no `over_coverage_max`; two or more rosters with no `universe_agreement_min`; a threshold that needs a value, weight, origin or stratum column that is not named. The spec parser rejects unknown fields.
+
+**Outcome.**
+
+- `INADEQUATE`: `universe_band` is `INSUFFICIENT` or `OVER_COVERAGE`, or `UNKNOWN_UNIVERSE` without `allow_unknown_universe: true`; agreement `CONFLICTED`; field `SPARSE`; sample `INSUFFICIENT` or `CONCENTRATED`; `STRATUM_MISSING`.
+- `PARTIAL`: otherwise, if any of `PARTIAL_KNOWN_MISSING`, field `PARTIAL`, `THIN_SAMPLE`, `SKEWED`, `UNRESOLVED_PRESENT`.
+- `ADEQUATE`: otherwise. `UNKNOWN_UNIVERSE` with `allow_unknown_universe: true` does not lower the outcome; the band still says `UNKNOWN_UNIVERSE`.
+
+**Sample band order.** `INSUFFICIENT` if `n`, `n_eff` or `n_indep` is below its thin floor; else `CONCENTRATED` if the top-1 share exceeds `max_top_1_share`; else `THIN_SAMPLE` if any is below its adequate floor; else `ADEQUATE`. Only the floors the spec names are applied.
+
+**Thresholds are inclusive at the floor**: a ratio equal to `complete_min` is `COMPLETE`. `over_coverage_max` and `max_top_1_share` are exclusive: a ratio equal to the maximum passes.
+
+**Universe band with both denominators.** The roster band and the mass band are computed separately and `universe_band` is the worse. Over-coverage applies to mass only; observed records absent from a roster are reported as `extra_entities` and do not raise coverage.
+
+**Plural universes.** `metrics.rosters[]` has every roster's figures and its own band. `metrics.universe` shows the governing roster: the one with the lowest confirmed coverage, the first bound on a tie. `metrics.universe_agreement[]` has each pair; the headline Jaccard is the lowest, and that is what `universe_agreement_min` is compared to.
+
+**Unresolved identities.** A row whose canon status is `unresolved` or `ambiguous` is never matched to a roster, even if its key appears there, and its key may be null. It still counts in `n` and in mass. The interval is `[matched / N, min(1, (matched + u) / N)]` with `u` the number of such rows. Bands use the lower bound. Statuses are exactly `resolved`, `unresolved`, `ambiguous`.
+
+**Independence.** Two entities are linked if they share any origin id; `n_indep` is the number of connected components among value-bearing entities. Entities with no origin are all placed in one shared component: unknown ancestry is not evidence of independence. The origin cell is a JSON array of strings, or ids separated by `|` or `;`.
+
+**`n`.** With a value column, the entities whose value is non-null; without one, all entities. `n_eff` and the top shares use the weights of the same entities.
+
+**Field completeness** is the lower of the count ratio and, when there is a weight column, the mass ratio.
+
+**Strata.** A stratum band needs a roster that carries the stratum column (`E_MISSING_COLUMN` if a bound roster lacks it). Coverage per stratum is matched over claimed, using the roster's stratum for each entity. With no roster the band is `NOT_EVALUATED` and only observed counts per stratum are listed.
+
+**Numbers.** Weights, values and the declared total follow the JSON number grammar: digits, an optional fraction and exponent, an optional leading `-`. No `+`, thousands separators, currency signs or surrounding spaces. A null weight refuses. `--declared` JSON must carry the total as a string or an integer; a fractional JSON number is refused because its exact decimal text is not preserved by every writer.
+
+**Ratios** are computed exactly and printed as numbers rounded half-up to 6 places. Bands are decided before rounding.
+
+**Hashes.** Input and spec hashes in the report are `sha256:` (as in Part I). Witness record hashes are `blake3:`, as in the other tools.
+
+**Locks.** `--lock` covers the observed file, every roster and the `--declared` file. Each must be a member of at least one given lock with matching bytes. The spec is identified by its hash in the report and is not required to be locked.
+
+**One-column tables.** The shared reader does not name a delimiter for a file that no delimiter splits into two columns. coverage reads such a file as a single column, since a roster is often exactly that. A file that two delimiters split equally well is still refused; `--delimiter` settles it.
+
+**Keys** are compared as raw bytes after the reader's own cell handling. A composite key is the tuple of its cells and is printed as a JSON array.

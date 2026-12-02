@@ -1,0 +1,46 @@
+schema_version: 1
+policy_id: market_claim.coverage.v1
+policy_version: 1
+description: Gate a market-level claim on population sufficiency from coverage
+requires:
+  - coverage
+rules:
+  - name: possible_double_count_blocks
+    when:
+      coverage:
+        signals:
+          universe_band: OVER_COVERAGE
+    then:
+      decision_band: BLOCK
+      risk_code: POSSIBLE_DOUBLE_COUNT
+
+  - name: insufficient_sample_blocks_market_claim
+    when:
+      coverage:
+        signals:
+          sample_adequacy_band: INSUFFICIENT
+    then:
+      decision_band: BLOCK
+      risk_code: INSUFFICIENT_STATISTICAL_BASIS
+
+  - name: partial_corpus_proceeds_with_risk
+    when:
+      coverage:
+        signals:
+          universe_band: PARTIAL_KNOWN_MISSING
+    then:
+      decision_band: PROCEED_WITH_RISK
+      risk_code: PARTIAL_WHOLE_LOAN_CORPUS
+
+  - name: adequate_population_proceeds
+    when:
+      coverage:
+        outcome: ADEQUATE
+    then:
+      decision_band: PROCEED
+
+  - name: default_escalate
+    default: true
+    then:
+      decision_band: ESCALATE
+      risk_code: UNCLASSIFIED_COVERAGE

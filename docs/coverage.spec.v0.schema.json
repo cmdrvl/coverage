@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cmdrvl/coverage/blob/main/docs/coverage.spec.v0.schema.json",
+  "title": "coverage.spec.v0",
+  "description": "The sufficiency standard a coverage run is judged against. Written as YAML. Each thresholds section that is present is evaluated; an absent section leaves its band at NOT_APPLICABLE or NOT_EVALUATED.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "spec_id", "claim_type"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "spec_id": { "type": "string", "minLength": 1 },
+    "claim_type": {
+      "enum": ["exact_sum", "weighted_average", "market_estimate", "inventory_list"],
+      "description": "Recorded in the report. It does not change the evaluation in this release."
+    },
+    "description": { "type": ["string", "null"] },
+    "columns": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "description": "Entity key column or columns. One row per key.",
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          ]
+        },
+        "value": { "type": "string", "minLength": 1, "description": "The value the claim is about. A null cell means the entity carries no value." },
+        "weight": { "type": "string", "minLength": 1, "description": "Non-negative balance or weight, a plain decimal." },
+        "canon_status": { "type": "string", "minLength": 1, "description": "Column holding resolved, unresolved or ambiguous." },
+        "origin": { "type": "string", "minLength": 1, "description": "Origin source ids: a JSON array of strings, or ids separated by | or ;." },
+        "stratify_by": { "type": "string", "minLength": 1 }
+      }
+    },
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "universe": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["complete_min", "partial_min"],
+          "properties": {
+            "complete_min": { "$ref": "#/$defs/share", "description": "Coverage at or above this is COMPLETE." },
+            "partial_min": { "$ref": "#/$defs/share", "description": "Coverage at or above this and below complete_min is PARTIAL_KNOWN_MISSING; below it is INSUFFICIENT." },
+            "over_coverage_max": { "$ref": "#/$defs/number", "description": "Mass coverage above this is OVER_COVERAGE. At least 1. Required when a declared total is bound." },
+            "universe_agreement_min": { "$ref": "#/$defs/share", "description": "Lowest pairwise Jaccard index for AGREED. Required when several universes are bound." },
+            "allow_unknown_universe": { "type": "boolean", "default": false, "description": "When false, UNKNOWN_UNIVERSE makes the outcome INADEQUATE." }
+          }
+        },
+        "field_completeness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["complete_min", "partial_min"],
+          "properties": {
+            "complete_min": { "$ref": "#/$defs/share" },
+            "partial_min": { "$ref": "#/$defs/share" }
+          }
+        },
+        "sample_adequacy": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "min_n_adequate": { "type": "integer", "minimum": 0 },
+            "min_n_thin": { "type": "integer", "minimum": 0 },
+            "min_n_eff_adequate": { "$ref": "#/$defs/number" },
+            "min_n_eff_thin": { "$ref": "#/$defs/number" },
+            "min_n_indep_adequate": { "type": "integer", "minimum": 0 },
+            "min_n_indep_thin": { "type": "integer", "minimum": 0 },
+            "max_top_1_share": { "$ref": "#/$defs/share", "description": "A top-1 weight share above this is CONCENTRATED." },
+            "require_ancestry": { "type": "boolean", "default": false, "description": "When true, an origin column must be configured." }
+          }
+        },
+        "stratum_balance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min_stratum_coverage"],
+          "properties": {
+            "min_stratum_coverage": { "$ref": "#/$defs/share", "description": "A stratum with no matched entity is STRATUM_MISSING; one below this is SKEWED." }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "number": {
+      "description": "A non-negative plain decimal, as a number or a quoted string.",
+      "oneOf": [
+        { "type": "number", "minimum": 0 },
+        { "type": "string", "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?$" }
+      ]
+    },
+    "share": {
+      "description": "A share of a whole, from 0 to 1, as a number or a quoted string.",
+      "oneOf": [
+        { "type": "number", "minimum": 0, "maximum": 1 },
+        { "type": "string", "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?$" }
+      ]
+    }
+  }
+}

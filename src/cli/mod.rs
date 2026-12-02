@@ -1,0 +1,342 @@
+//! The command-line tool: paths, lock checks, output formatting, witness
+//! records and the agent discovery surfaces. The evaluation itself lives in
+//! [`crate::engine`].
+
+pub mod args;
+mod doctor;
+mod human;
+mod input;
+mod witness;
+
+use std::io::Write;
+use std::path::PathBuf;
+
+use clap::{CommandFactory, FromArgMatches};
+use cmdrvl_core::exact_decimal::ExactDecimal;
+use cmdrvl_core::hash::{Algorithm, hash_bytes};
+use serde_json::json;
+
+use crate::engine::{Request, Universe, evaluate};
+use crate::refusal::{Refusal, RefusalCode, refuse};
+use crate::report::{
+    ColumnsInfo, DeclaredInfo, FileInfo, Inputs, Outcome, REPORT_VERSION, Report, SpecInfo, TOOL,
+    UniverseInfo,
+};
+use crate::spec::{Columns, Spec};
+
+use args::{Args, Command, RobotDocsAction};
+use input::{Loaded, Locks};
+
+/// The operator contract, compiled in. `--describe` and `capabilities --json`
+/// print it verbatim.
+pub(crate) const OPERATOR_JSON: &str = include_str!("../../operator.json");
+
+/// JSON Schema for `coverage.report.v0`, compiled in for `--schema`.
+const REPORT_SCHEMA: &str = include_str!("../../docs/coverage.report.v0.schema.json");
+
+/// JSON Schema for `coverage.spec.v0`, compiled in for `--input-schema`.
+const SPEC_SCHEMA: &str = include_str!("../../docs/coverage.spec.v0.schema.json");
+
+/// Run the tool with the process arguments. Returns the exit code.
+pub fn run() -> u8 {
+    match dispatch(std::env::args_os().collect()) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("coverage: {error}");
+            2
+        }
+    }
+}
+
+fn dispatch(argv: Vec<std::ffi::OsString>) -> std::io::Result<u8> {
+    // These work with no other arguments and win over everything else.
+    // Everything after a bare `--` is a file name, whatever it looks like.
+    let has = |flag: &str| {
+        argv.iter()
+            .skip(1)
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == flag)
+    };
+    if has("--version") {
+        println!("coverage {}", env!("CARGO_PKG_VERSION"));
+        return Ok(0);
+    }
+    if has("--describe") {
+        println!("{OPERATOR_JSON}");
+        return Ok(0);
+    }
+    if has("--schema") {
+        print!("{REPORT_SCHEMA}");
+        return Ok(0);
+    }
+    if has("--input-schema") {
+        print!("{SPEC_SCHEMA}");
+        return Ok(0);
+    }
+
+    let mut command = Args::command();
+    let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty())
+        || std::env::var_os("TERM").is_some_and(|value| value == "dumb");
+    if no_color {
+        command = command.color(clap::ColorChoice::Never);
+    }
+    let args = match command
+        .try_get_matches_from(argv)
+        .and_then(|matches| Args::from_arg_matches(&matches))
+    {
+        Ok(args) => args,
+        Err(error) => {
+            let code = match error.kind() {
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion => 0,
+                _ => 2,
+            };
+            error.print()?;
+            return Ok(code);
+        }
+    };
+
+    if args.robot_triage {
+        return doctor::emit_robot_triage();
+    }
+    match &args.command {
+        Some(Command::Witness { action }) => return witness::run(action),
+        Some(Command::Capabilities(flag)) => return doctor::emit_capabilities(flag.json),
+        Some(Command::RobotDocs { action }) => {
+            let (None | Some(RobotDocsAction::Guide)) = action;
+            return doctor::emit_robot_docs();
+        }
+        Some(Command::Doctor(doctor_args)) => return doctor::run(doctor_args),
+        None => {}
+    }
+
+    let (Some(observed), Some(spec)) = (&args.observed, &args.spec) else {
+        eprintln!("error: the following required arguments were not provided:");
+        if args.observed.is_none() {
+            eprintln!("  <OBSERVED>");
+        }
+        if args.spec.is_none() {
+            eprintln!("  --spec <PATH>");
+        }
+        eprintln!();
+        eprintln!("Usage: coverage <OBSERVED> --spec <SPEC> [OPTIONS]");
+        eprintln!();
+        eprintln!("For more information, try '--help'.");
+        return Ok(2);
+    };
+    run_evaluation(&args, observed, spec)
+}
+
+/// Everything a run read, for the witness record.
+#[derive(Default)]
+struct Trail {
+    spec: Option<SpecInfo>,
+    files: Vec<Loaded>,
+}
+
+/// `NAME=PATH`.
+fn parse_universe(binding: &str) -> Result<(String, PathBuf), Refusal> {
+    match binding.split_once('=') {
+        Some((name, path)) if !name.is_empty() && !path.is_empty() => {
+            Ok((name.to_owned(), PathBuf::from(path)))
+        }
+        _ => Err(refuse(
+            RefusalCode::BadSpec,
+            json!({ "problem": format!("--universe `{binding}` is not NAME=PATH") }),
+        )),
+    }
+}
+
+/// The spec's columns with the command-line overrides applied.
+fn resolve_columns(spec: &Spec, args: &Args) -> Columns {
+    let pick = |flag: &Option<String>, spec: &Option<String>| flag.clone().or_else(|| spec.clone());
+    Columns {
+        key: if args.key.is_empty() {
+            spec.columns.key.clone()
+        } else {
+            args.key.clone()
+        },
+        value: pick(&args.value, &spec.columns.value),
+        weight: pick(&args.weight, &spec.columns.weight),
+        canon_status: pick(&args.canon_status_col, &spec.columns.canon_status),
+        origin: pick(&args.origin_col, &spec.columns.origin),
+        stratify_by: pick(&args.stratify_by, &spec.columns.stratify_by),
+    }
+}
+
+fn evaluate_files(
+    args: &Args,
+    observed_path: &std::path::Path,
+    spec_path: &std::path::Path,
+    trail: &mut Trail,
+) -> Result<Report, Refusal> {
+    let spec_bytes = std::fs::read(spec_path).map_err(|error| {
+        refuse(
+            RefusalCode::Io,
+            json!({ "input": "spec", "path": spec_path.to_string_lossy(), "error": error.to_string() }),
+        )
+    })?;
+    trail.files.push(Loaded {
+        source: spec_path.to_string_lossy().into_owned(),
+        sha256: hash_bytes(Algorithm::Sha256, &spec_bytes),
+        blake3: hash_bytes(Algorithm::Blake3, &spec_bytes),
+        bytes: spec_bytes.len() as u64,
+    });
+    let spec = Spec::parse(&spec_bytes)?;
+    trail.spec = Some(SpecInfo {
+        id: spec.spec_id.clone(),
+        claim_type: spec.claim_type.clone(),
+        sha256: hash_bytes(Algorithm::Sha256, &spec_bytes),
+    });
+
+    if args.declared_total.is_some() && args.declared.is_some() {
+        return Err(refuse(RefusalCode::AmbiguousDenominator, json!({})));
+    }
+    let bindings = args
+        .universe
+        .iter()
+        .map(|binding| parse_universe(binding))
+        .collect::<Result<Vec<_>, _>>()?;
+    let columns = resolve_columns(&spec, args);
+    let mut locks = Locks::load(&args.lock)?;
+    locks.delimiter = args.delimiter;
+
+    let (observed_file, observed) = input::load_table("observed", observed_path, &locks)?;
+    trail.files.push(observed_file.clone());
+
+    let mut universes = Vec::with_capacity(bindings.len());
+    let mut universe_info = Vec::with_capacity(bindings.len());
+    for (name, path) in bindings {
+        let (file, table) = input::load_table(&format!("universe:{name}"), &path, &locks)?;
+        universe_info.push(UniverseInfo {
+            name: name.clone(),
+            source: file.source.clone(),
+            content_hash: file.sha256.clone(),
+            rows: table.rows.len() as u64,
+        });
+        trail.files.push(file);
+        universes.push(Universe { name, table });
+    }
+
+    let mut declared_source = None;
+    let declared_total: Option<ExactDecimal> = match (&args.declared_total, &args.declared) {
+        (Some(text), _) => Some(input::parse_declared_total(text)?),
+        (None, Some(path)) => {
+            let (file, total) = input::load_declared(path, &locks)?;
+            declared_source = Some(DeclaredInfo {
+                source: file.source.clone(),
+                content_hash: file.sha256.clone(),
+            });
+            trail.files.push(file);
+            Some(total)
+        }
+        (None, None) => None,
+    };
+
+    let evaluation = evaluate(&Request {
+        spec: &spec,
+        columns: &columns,
+        universe_key: &args.universe_key,
+        observed: &observed,
+        universes: &universes,
+        declared_total: declared_total.as_ref(),
+        sample_limit: args.sample_missing,
+    })?;
+
+    Ok(Report {
+        tool: TOOL,
+        version: REPORT_VERSION,
+        outcome: evaluation.outcome,
+        spec: trail.spec.clone(),
+        inputs: Some(Inputs {
+            observed: FileInfo {
+                source: observed_file.source,
+                content_hash: observed_file.sha256,
+                rows: observed.rows.len() as u64,
+            },
+            universes: universe_info,
+            declared_total: declared_total.as_ref().map(ExactDecimal::to_key_string),
+            declared_source,
+            columns: ColumnsInfo {
+                universe_key: if args.universe_key.is_empty() {
+                    columns.key.clone()
+                } else {
+                    args.universe_key.clone()
+                },
+                key: columns.key,
+                value: columns.value,
+                weight: columns.weight,
+                canon_status: columns.canon_status,
+                origin: columns.origin,
+                stratify_by: columns.stratify_by,
+            },
+            locks: locks.info(),
+        }),
+        metrics: Some(evaluation.metrics),
+        missing_sample: evaluation.missing_sample,
+        policy_signals: evaluation.signals.to_map(),
+        refusal: None,
+    })
+}
+
+/// Evaluate, print the result, record the run.
+fn run_evaluation(
+    args: &Args,
+    observed_path: &std::path::Path,
+    spec_path: &std::path::Path,
+) -> std::io::Result<u8> {
+    let mut trail = Trail::default();
+    let report = evaluate_files(args, observed_path, spec_path, &mut trail)
+        .unwrap_or_else(|refusal| Report::refused(trail.spec.clone(), refusal));
+    let exit_code = report.outcome.exit_code();
+
+    let output = if args.json {
+        let mut line = serde_json::to_string(&report)?;
+        line.push('\n');
+        line.into_bytes()
+    } else {
+        human::render(&report).into_bytes()
+    };
+    // JSON always goes to stdout. Human refusals go to stderr. `--out`
+    // takes whichever it would have been.
+    if let Some(path) = &args.out {
+        std::fs::write(path, &output)?;
+    } else if !args.json && report.outcome == Outcome::Refusal {
+        std::io::stderr().write_all(&output)?;
+    } else {
+        let mut stdout = std::io::stdout();
+        stdout.write_all(&output)?;
+        stdout.flush()?;
+    }
+
+    if !args.no_witness {
+        let facts = witness::RunFacts {
+            inputs: trail
+                .files
+                .into_iter()
+                .map(|file| witness::WitnessInput {
+                    path: file.source,
+                    hash: Some(file.blake3),
+                    bytes: Some(file.bytes),
+                })
+                .collect(),
+            params: json!({
+                "spec_id": report.spec.as_ref().map(|spec| spec.id.as_str()),
+                "spec_sha256": report.spec.as_ref().map(|spec| spec.sha256.as_str()),
+                "universes": args.universe,
+                "declared_total": args.declared_total,
+                "locks": args.lock.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>(),
+                "sample_missing": args.sample_missing,
+                "json": args.json,
+            }),
+            outcome: report.outcome.as_str(),
+            exit_code,
+            output,
+        };
+        // A witness failure never changes the verdict or the exit code.
+        if let Err(error) = witness::record_run(facts) {
+            eprintln!("coverage: witness: {error}");
+        }
+    }
+
+    Ok(exit_code)
+}

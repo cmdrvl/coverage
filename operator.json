@@ -1,0 +1,398 @@
+{
+  "schema_version": "operator.v1",
+  "name": "coverage",
+  "tool_version": "0.1.0",
+  "contract_version": "1.0.0",
+  "description": "Deterministic population coverage and statistical adequacy: reports how much of a claimed population the observed records represent (k/N, observed mass over declared mass), field completeness, and whether the sample is large, independent and spread enough, as bands that assess routes on.",
+  "repository": "https://github.com/cmdrvl/coverage",
+  "license": "MIT",
+  "agent_guide": "https://github.com/cmdrvl/.github/blob/main/profile/AGENT_PROMPT.md",
+  "invocation": {
+    "binary": "coverage",
+    "usage": [
+      "coverage <observed> --spec <spec> [OPTIONS]",
+      "coverage capabilities --json",
+      "coverage robot-docs guide",
+      "coverage witness <query|last|count> [OPTIONS]",
+      "coverage doctor [--json]",
+      "coverage doctor capabilities --json",
+      "coverage doctor triage --json",
+      "coverage --robot-triage (alias of: coverage doctor triage --json)"
+    ],
+    "output_mode": "report",
+    "output_schema": "coverage.report.v0",
+    "input_schema": "coverage.spec.v0",
+    "json_flag": "--json"
+  },
+  "arguments": [
+    {
+      "name": "observed",
+      "type": "file_path",
+      "required": true,
+      "position": 0,
+      "description": "Observed dataset, one row per entity (CSV, TSV, JSONL, Parquet, or XLSX as FILE.xlsx#Sheet)"
+    }
+  ],
+  "options": [
+    {
+      "name": "spec",
+      "flag": "--spec",
+      "type": "file_path",
+      "required": true,
+      "description": "Coverage specification file (coverage.spec.v0 YAML): columns and thresholds"
+    },
+    {
+      "name": "key",
+      "flag": "--key",
+      "type": "string",
+      "description": "Entity key column(s), comma-separated. Overrides the spec's columns.key."
+    },
+    {
+      "name": "value",
+      "flag": "--value",
+      "type": "string",
+      "description": "Column holding the value the claim is about. Overrides columns.value."
+    },
+    {
+      "name": "weight",
+      "flag": "--weight",
+      "type": "string",
+      "description": "Weight or balance column, for mass coverage and n_eff. Overrides columns.weight."
+    },
+    {
+      "name": "universe",
+      "flag": "--universe",
+      "type": "string",
+      "repeatable": true,
+      "description": "A claimed universe roster as NAME=PATH. Repeat to bind several; they are compared with each other."
+    },
+    {
+      "name": "universe_key",
+      "flag": "--universe-key",
+      "type": "string",
+      "description": "Key column(s) in the universe files, comma-separated. Default: the observed key."
+    },
+    {
+      "name": "declared_total",
+      "flag": "--declared-total",
+      "type": "string",
+      "description": "Declared aggregate total, a positive plain decimal, that the observed weights are measured against"
+    },
+    {
+      "name": "declared",
+      "flag": "--declared",
+      "type": "file_path",
+      "description": "File carrying the declared total: JSON {\"declared_total\": \"...\"} or a one-row table with a declared_total column"
+    },
+    {
+      "name": "origin_col",
+      "flag": "--origin-col",
+      "type": "string",
+      "description": "Column holding origin source id(s) (JSON array, or ids separated by | or ;), for n_indep. Overrides columns.origin."
+    },
+    {
+      "name": "canon_status_col",
+      "flag": "--canon-status-col",
+      "type": "string",
+      "values": ["resolved", "unresolved", "ambiguous"],
+      "description": "Column holding canon's resolution status. Overrides columns.canon_status."
+    },
+    {
+      "name": "stratify_by",
+      "flag": "--stratify-by",
+      "type": "string",
+      "description": "Stratum column, for per-stratum coverage. Overrides columns.stratify_by."
+    },
+    {
+      "name": "lock",
+      "flag": "--lock",
+      "type": "file_path",
+      "repeatable": true,
+      "description": "Verify the observed, universe and declared files against a lock.v0 lockfile before evaluating"
+    },
+    {
+      "name": "delimiter",
+      "flag": "--delimiter",
+      "type": "string",
+      "description": "Force a CSV delimiter for every bound file: comma, tab, semicolon, pipe, caret, 0xNN, or one ASCII character. Default: detected per file."
+    },
+    {
+      "name": "json",
+      "flag": "--json",
+      "type": "flag",
+      "description": "Emit JSON output (single object)"
+    },
+    {
+      "name": "out",
+      "flag": "--out",
+      "type": "file_path",
+      "description": "Write the report to this file instead of stdout"
+    },
+    {
+      "name": "sample_missing",
+      "flag": "--sample-missing",
+      "type": "integer",
+      "default": 25,
+      "description": "Most named keys to include in each sample list; counts are always complete"
+    },
+    {
+      "name": "no_witness",
+      "flag": "--no-witness",
+      "type": "flag",
+      "description": "Suppress witness ledger recording"
+    },
+    {
+      "name": "describe",
+      "flag": "--describe",
+      "type": "flag",
+      "description": "Print this operator contract and exit 0"
+    },
+    {
+      "name": "schema",
+      "flag": "--schema",
+      "type": "flag",
+      "description": "Print JSON Schema for the coverage.report.v0 output format and exit 0"
+    },
+    {
+      "name": "input_schema",
+      "flag": "--input-schema",
+      "type": "flag",
+      "description": "Print JSON Schema for the coverage.spec.v0 spec file and exit 0"
+    },
+    {
+      "name": "version",
+      "flag": "--version",
+      "type": "flag",
+      "description": "Print version and exit 0"
+    }
+  ],
+  "commands": [
+    {
+      "name": "capabilities",
+      "description": "Top-level machine-readable capability contract for headless agents (this document)",
+      "status": "available",
+      "usage": "coverage capabilities --json",
+      "current_runtime_behavior": {
+        "read_only": true,
+        "network": "not_used",
+        "success_exit_code": 0,
+        "writes_witness": false
+      }
+    },
+    {
+      "name": "robot-docs",
+      "description": "Agent guide: commands, exit codes, denominator modes, how to read the report, composition",
+      "status": "available",
+      "usage": "coverage robot-docs guide",
+      "current_runtime_behavior": {
+        "read_only": true,
+        "network": "not_used",
+        "success_exit_code": 0,
+        "writes_witness": false
+      }
+    },
+    {
+      "name": "witness",
+      "description": "Read the shared witness ledger",
+      "status": "available",
+      "actions": [
+        {
+          "name": "query",
+          "usage": "coverage witness query [--tool <name>] [--since <ts>] [--until <ts>] [--outcome <outcome>] [--input-hash <text>] [--limit <n>] [--json]"
+        },
+        { "name": "last", "usage": "coverage witness last [--json]" },
+        {
+          "name": "count",
+          "usage": "coverage witness count [--tool <name>] [--since <ts>] [--until <ts>] [--outcome <outcome>] [--input-hash <text>] [--json]"
+        }
+      ],
+      "current_runtime_behavior": {
+        "read_only": true,
+        "success_exit_code": 0,
+        "query_empty_result": "exit 0, prints []",
+        "last_on_empty_ledger_exit_code": 1,
+        "error_exit_code": 2,
+        "ledger_path_resolution": ["EPISTEMIC_WITNESS", "~/.cmdrvl/state/witness/witness.jsonl"]
+      }
+    },
+    {
+      "name": "doctor",
+      "description": "Read-only diagnostics in the family cmdrvl.doctor.v1 shape",
+      "status": "available",
+      "actions": [
+        { "name": "health", "usage": "coverage doctor [--json]" },
+        { "name": "capabilities", "usage": "coverage doctor capabilities --json" },
+        { "name": "triage", "usage": "coverage doctor triage --json" },
+        { "name": "robot-docs", "usage": "coverage doctor robot-docs" },
+        { "name": "fix", "usage": "coverage doctor --fix" }
+      ],
+      "current_runtime_behavior": {
+        "read_only": true,
+        "fix_mode": "not_available",
+        "network": "not_used",
+        "success_exit_code": 0,
+        "unhealthy_exit_code": 1,
+        "usage_error_exit_code": 2,
+        "writes_witness": false
+      }
+    }
+  ],
+  "exit_codes": {
+    "0": {
+      "meaning": "ADEQUATE (doctor: healthy)",
+      "domain": "positive"
+    },
+    "1": {
+      "meaning": "PARTIAL or INADEQUATE (doctor: unhealthy)",
+      "domain": "negative"
+    },
+    "2": {
+      "meaning": "REFUSAL / CLI error",
+      "domain": "error"
+    }
+  },
+  "refusals": [
+    { "code": "E_IO", "message": "Cannot read a file (input, spec or lockfile)", "action": "escalate" },
+    {
+      "code": "E_UNREADABLE_TABLE",
+      "message": "An input cannot be read as a table; detail.reader_code carries the reader's own code",
+      "action": "escalate"
+    },
+    { "code": "E_EMPTY_INPUT", "message": "The observed file or a bound universe file has no data rows", "action": "escalate" },
+    {
+      "code": "E_BAD_SPEC",
+      "message": "The coverage.spec.v0 file is malformed or contradicts itself, or does not declare what the bound inputs need",
+      "action": "escalate"
+    },
+    {
+      "code": "E_MISSING_COLUMN",
+      "message": "A declared key, value, weight, origin, canon_status or stratify_by column is not in the input",
+      "action": "retry_with_flag",
+      "flag": "--key"
+    },
+    {
+      "code": "E_DUPLICATE_KEY",
+      "message": "An entity key appears on more than one row of the observed file or a universe file",
+      "action": "retry_with_flag",
+      "flag": "--key"
+    },
+    {
+      "code": "E_BAD_CELL",
+      "message": "A cell cannot be read as what its column is declared to hold (null key, null or non-numeric weight, unknown canon status, malformed origin list)",
+      "action": "escalate"
+    },
+    { "code": "E_NEGATIVE_WEIGHT", "message": "A weight is negative", "action": "escalate" },
+    { "code": "E_ZERO_TOTAL_WEIGHT", "message": "The weights on value-bearing rows sum to zero", "action": "escalate" },
+    { "code": "E_NON_FINITE_VALUE", "message": "NaN or infinity in the value or weight column, or as the declared total", "action": "escalate" },
+    {
+      "code": "E_AMBIGUOUS_DENOMINATOR",
+      "message": "Both --declared-total and --declared were supplied",
+      "action": "retry_with_flag",
+      "flag": "--declared-total"
+    },
+    {
+      "code": "E_BAD_DENOMINATOR",
+      "message": "The declared total is not a positive plain decimal number",
+      "action": "retry_with_flag",
+      "flag": "--declared-total"
+    },
+    { "code": "E_INPUT_DRIFT", "message": "A bound file's bytes differ from the hash in the lockfile", "action": "escalate" },
+    { "code": "E_INPUT_NOT_LOCKED", "message": "--lock was supplied but a bound file is not in any lockfile", "action": "escalate" }
+  ],
+  "env_vars": [
+    {
+      "name": "EPISTEMIC_WITNESS",
+      "description": "Overrides the witness ledger path for evaluation runs and witness queries; doctor commands do not write it.",
+      "default": "~/.cmdrvl/state/witness/witness.jsonl"
+    },
+    {
+      "name": "HOME",
+      "description": "Locates the default witness ledger."
+    },
+    {
+      "name": "SOURCE_DATE_EPOCH",
+      "description": "When set, witness timestamps use it instead of the clock."
+    },
+    {
+      "name": "NO_COLOR",
+      "description": "When non-empty, help and error text carry no ANSI colour."
+    }
+  ],
+  "formats": ["csv", "tsv", "jsonl", "parquet", "xlsx"],
+  "side_effects": {
+    "reads_files": true,
+    "writes_files": true,
+    "network": false,
+    "writes_witness": true,
+    "notes": "Evaluation runs append one witness record unless --no-witness, and write the report file when --out is given. capabilities, robot-docs, doctor and witness queries are read-only."
+  },
+  "capabilities": {
+    "denominator_modes": ["roster", "mass", "roster+mass", "unknown"],
+    "outcomes": ["ADEQUATE", "PARTIAL", "INADEQUATE", "REFUSAL"],
+    "policy_signals": {
+      "universe_band": ["COMPLETE", "PARTIAL_KNOWN_MISSING", "INSUFFICIENT", "OVER_COVERAGE", "UNKNOWN_UNIVERSE"],
+      "universe_agreement_band": ["AGREED", "CONFLICTED", "SINGLE_UNIVERSE", "NOT_APPLICABLE"],
+      "field_completeness_band": ["COMPLETE", "PARTIAL", "SPARSE", "NOT_APPLICABLE"],
+      "sample_adequacy_band": ["ADEQUATE", "THIN_SAMPLE", "CONCENTRATED", "INSUFFICIENT", "NOT_APPLICABLE"],
+      "stratum_balance_band": ["BALANCED", "SKEWED", "STRATUM_MISSING", "NOT_EVALUATED"],
+      "identity_resolution_band": ["CLEAN", "UNRESOLVED_PRESENT", "NOT_EVALUATED"]
+    },
+    "arithmetic": "exact decimal sums and exact ratio comparisons; ratios in the report are rounded half-up to 6 places",
+    "hashes": {
+      "report": "sha256 of raw file bytes (spec.sha256, content_hash)",
+      "witness": "blake3 of raw file bytes",
+      "lock": "the algorithm each lock.v0 member names (blake3 or sha256)"
+    },
+    "not_in_this_release": ["--decoding (read claim ancestry from a decoding report)", "multi-period panels", "bootstrap intervals"],
+    "deterministic": true,
+    "streaming": false,
+    "witness": {
+      "ambient_recording": "enabled_by_default",
+      "query_subcommands": "available",
+      "no_witness_flag": "suppresses_recording"
+    }
+  },
+  "agent_surfaces": {
+    "global_json": {
+      "command": "coverage <observed> --spec <spec> --json",
+      "output": "coverage.report.v0 JSON report",
+      "stdout": "single JSON object",
+      "stderr": "process-level failures only"
+    },
+    "doctor": { "command": "coverage doctor --json", "output": "cmdrvl.doctor.v1 health report", "mutates": false },
+    "doctor_triage": { "command": "coverage doctor triage --json", "output": "cmdrvl.doctor.v1 triage report", "mutates": false },
+    "doctor_capabilities": { "command": "coverage doctor capabilities --json", "output": "cmdrvl.doctor.v1 report with the operator contract", "mutates": false },
+    "robot_triage": { "command": "coverage --robot-triage", "output": "alias of coverage doctor triage --json", "mutates": false },
+    "capabilities": { "command": "coverage capabilities --json", "output": "operator.v1 contract (identical to --describe)", "mutates": false },
+    "robot_docs": { "command": "coverage robot-docs guide", "output": "markdown agent guide", "mutates": false }
+  },
+  "fix_mode": {
+    "available": false,
+    "command": "coverage doctor --fix",
+    "behavior": "exits 2, emits only stderr, and names read-only alternatives"
+  },
+  "composition": {
+    "family": { "name": "cmdrvl-spine", "siblings": ["canon", "lock", "verify", "decoding", "assess", "pack"] },
+    "role": "population_sufficiency",
+    "position": "after_canon_before_assess",
+    "accepts": [
+      { "kind": "observed_relation", "description": "One row per entity, keyed by canonical ids from canon" },
+      { "kind": "universe_roster", "description": "Zero or more tables naming the entities claimed to exist" },
+      { "kind": "declared_total", "description": "An aggregate total the observed weights are measured against" },
+      { "kind": "coverage_spec", "schema": "coverage.spec.v0", "description": "Columns and thresholds" }
+    ],
+    "produces": [
+      { "kind": "coverage_report", "schema": "coverage.report.v0", "command": "coverage <observed> --spec <spec> --json" }
+    ],
+    "agent_rules": [
+      "Run canon first: coverage compares keys byte for byte and does no fuzzy matching.",
+      "Bind a universe roster or a declared total whenever one exists. Without one the report says UNKNOWN_UNIVERSE; it never says complete.",
+      "A passing verify report says the numbers are authentic. It does not say there are enough of them: gate on coverage's policy_signals in assess as well.",
+      "Do not treat a refusal as a pass. Exit 2 means no verdict was produced."
+    ]
+  },
+  "pipeline": {
+    "upstream": ["canon", "lock", "decoding"],
+    "downstream": ["assess", "pack"]
+  }
+}

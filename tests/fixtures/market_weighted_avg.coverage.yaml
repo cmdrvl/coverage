@@ -1,0 +1,36 @@
+schema_version: 1
+spec_id: cmbs.market_weighted_avg.v1
+claim_type: weighted_average   # exact_sum | weighted_average | market_estimate | inventory_list
+description: Sufficiency standard for CMBS weighted-average market metrics
+
+columns:
+  key: [canon_loan_id]
+  value: dscr
+  weight: current_balance
+  canon_status: canon_resolution_status
+  origin: origin_filing_ids
+  stratify_by: property_type
+
+thresholds:
+  universe:
+    complete_min: 0.98          # >= 0.98 -> COMPLETE
+    partial_min: 0.70           # [0.70, 0.98) -> PARTIAL_KNOWN_MISSING; < 0.70 -> INSUFFICIENT
+    over_coverage_max: 1.005    # > 1.005 -> OVER_COVERAGE
+    universe_agreement_min: 0.95
+    allow_unknown_universe: false
+
+  field_completeness:
+    complete_min: 0.95          # >= 0.95 -> COMPLETE
+    partial_min: 0.75           # [0.75, 0.95) -> PARTIAL; < 0.75 -> SPARSE
+
+  sample_adequacy:
+    min_n_adequate: 30
+    min_n_thin: 10
+    min_n_eff_adequate: 15.0
+    min_n_eff_thin: 5.0
+    min_n_indep_adequate: 10
+    min_n_indep_thin: 3
+    max_top_1_share: 0.25       # > 0.25 -> CONCENTRATED
+
+  stratum_balance:
+    min_stratum_coverage: 0.50  # any stratum == 0 -> STRATUM_MISSING; < 0.50 -> SKEWED

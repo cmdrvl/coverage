@@ -1,47 +1,275 @@
 # coverage
 
-> *How much of the claimed target population do these observed records actually represent — and is that population adequate for the claim being made?*
+> *Every number is real. Are there enough of them?*
 
-**Deterministic population coverage and statistical adequacy evaluation for the CMD+RVL epistemic spine.**
+<div align="center">
 
-Status: **design specification (pre-v0)** — see [docs/PLAN_COVERAGE.md](./docs/PLAN_COVERAGE.md) for the complete architecture, math, CLI contract, `coverage.spec.v0` schema, `coverage.report.v0` output contract, and end-to-end worked examples.
+[![CI](https://github.com/cmdrvl/coverage/actions/workflows/ci.yml/badge.svg)](https://github.com/cmdrvl/coverage/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
----
+**How much of the claimed population do these records represent, and is that enough for the claim?**
 
-## Why `coverage` exists
-
-An answer can be 100% grounded in authentic source documents (`verify ground`), pass every row constraint (`verify run`), have exact arithmetic, and still be **epistemically indefensible**:
-
-- Summing `$310M` of observed pari passu CMBS notes across three trusts does not establish a whole-loan balance when the prospectus annex declares a `$450M` whole loan (known missing non-trust pieces).
-- Computing a weighted market average DSCR from `3` observed loans out of `300` — or `40` loans where one trophy asset is `82%` of the weight, or `12` rows that trace back to `2` upstream filings — does not support a market-level conclusion.
-- Observing `47` funds without recording whether `"47"` came from one vendor roster, reconciled across multiple registries, or left `3` un-canonicalized records unresolved hides the boundary of what is actually known.
-
-`coverage` turns population completeness and statistical sufficiency into a **deterministic, inspectable, content-addressed spine artifact** that emits discrete `policy_signals` bands directly into [`assess`](https://github.com/cmdrvl/assess).
+</div>
 
 ---
 
-## Where `coverage` fits in the CMD+RVL spine
+An answer can be grounded in authentic filings, pass every row rule, add up exactly, and still not support what it says:
 
-Each spine primitive answers one narrow, non-overlapping question:
+- Three trusts hold $310M of pari passu notes. The annex declares a $450M whole loan. The sum is right and it is not the whole loan.
+- A "market average DSCR" computed from 3 loans out of 300. Or from 40 loans where one is 84% of the weight. Or from 15 vendor rows that all trace back to 2 filings.
+- "47 funds" with no record of which roster said 47, whether a second roster agrees, or that 2 names never resolved.
 
-```text
-canon     -> Identity         (which records refer to the same entity?)
-verify    -> Grounding/Rules  (do declared constraints and source citations hold?)
-decoding  -> Corroboration    (do agreeing sources have independent ancestry?)
-coverage  -> Sufficiency      (k/N, $obs/$declared, n_eff, n_indep, stratum balance?)
-assess    -> Policy Gate      (PROCEED / PROCEED_WITH_RISK / ESCALATE / BLOCK)
-pack      -> Sealed Receipt   (tamper-evident bundle of the full chain)
+`verify` and `decoding` check that the observed rows are right. Nothing checked that there were enough of them, or that they were the right population. **coverage measures that, deterministically, and emits bands that [`assess`](https://github.com/cmdrvl/assess) routes on.**
+
+### What it does
+
+- **Counts against a denominator you bind**: a roster of entities, a declared total, or both. With neither, the universe is `UNKNOWN_UNIVERSE`. It never assumes 100%.
+- **Names what is missing**: matched, missing and extra entities per roster, with the missing keys listed.
+- **Catches double counting**: observed mass above the declared total is `OVER_COVERAGE`.
+- **Measures the sample, not just its size**: `n`, effective sample size from the weights (`n_eff`), and independent origins (`n_indep`).
+- **Carries canon's uncertainty forward**: unresolved records turn coverage into an interval, `[confirmed, upper bound]`.
+- **Exact arithmetic**: masses are decimals, not floats. Row order never changes a result.
+- **Refuses instead of guessing**: a repeated key, a negative weight or an unreadable file gets a typed refusal, never a number.
+
+---
+
+## Quick Example
+
+```bash
+$ coverage observed_notes.csv --spec pari_passu_whole_loan.coverage.yaml --declared-total 450000000
 ```
 
-- Upstream: [`canon`](https://github.com/cmdrvl/canon) normalizes entity keys and explicitly marks unresolved identities so `coverage` can compute exact overlap plus honest coverage intervals (`[confirmed, upper_bound]`) rather than collapsing on alias mismatches. [`decoding`](https://github.com/cmdrvl/decoding) supplies claim ancestry (`origin_source_ids`) so `coverage` computes ancestry-adjusted independent sample size (`n_indep`).
-- Downstream: [`assess`](https://github.com/cmdrvl/assess) stays a pure exact-equality policy router — it consumes `coverage`'s categorical `policy_signals` bands alongside `verify` and `decoding` without embedding SQL or statistical math in policy files.
+```text
+COVERAGE
 
----
+PARTIAL
 
-## Documentation
+Spec: cmbs.pari_passu.whole_loan.v1 (exact_sum)
+Observed: observed_notes.csv (3 rows)
 
-- [Design Specification (`docs/PLAN_COVERAGE.md`)](./docs/PLAN_COVERAGE.md) — core doctrine, denominator modes (roster, mass/aggregate, unknown universe), statistical adequacy metrics, CLI surface, `coverage.spec.v0` & `coverage.report.v0` contracts, refusal taxonomy, and worked examples (CMBS pari passu, thin market average, concentrated/shared-origin sample, and multi-source plural universe with `canon`).
+Universe: PARTIAL_KNOWN_MISSING
+  mass: 310000000 of 450000000 declared (68.89%)
+  unexplained gap: 140000000
+Universe agreement: NOT_APPLICABLE
+Field completeness: NOT_APPLICABLE
+Sample adequacy: NOT_APPLICABLE
+  n=3, n_eff=2.88, top-1 share=40.32%
+Stratum balance: NOT_EVALUATED
+Identity resolution: NOT_EVALUATED
+```
+
+The three notes are real and sum to $310M. The report says that is 68.89% of the declared loan and $140M is unaccounted for. A policy can let that through as a known partial; it cannot mistake it for the whole loan.
+
+Both files are in [`tests/fixtures`](./tests/fixtures).
+
+## The Outcomes
+
+Every run ends in exactly one outcome.
+
+| Outcome | Exit | Meaning |
+| :--- | :--- | :--- |
+| `ADEQUATE` | `0` | No evaluated band is below standard. |
+| `PARTIAL` | `1` | Usable with a stated gap: known-missing population, a thin sample, skewed strata or unresolved identities. |
+| `INADEQUATE` | `1` | Insufficient or over-covered universe, unknown universe (unless the spec allows it), conflicting rosters, sparse field, insufficient or concentrated sample, or a stratum with no coverage. |
+| `REFUSAL` | `2` | No verdict. The output names a typed `E_` code and what to do next. |
+
+Exit `1` is a finding, not an error. In a `set -e` script guard the call: `coverage obs.csv --spec s.yaml --json > report.json || [ $? -eq 1 ]`. Refusals still exit `2`.
+
+The outcome is a summary. Policies should match on the bands.
+
+## The Bands
+
+`policy_signals` in the report carries six bands:
+
+| Band | Values |
+| :--- | :--- |
+| `universe_band` | `COMPLETE`, `PARTIAL_KNOWN_MISSING`, `INSUFFICIENT`, `OVER_COVERAGE`, `UNKNOWN_UNIVERSE` |
+| `universe_agreement_band` | `AGREED`, `CONFLICTED`, `SINGLE_UNIVERSE`, `NOT_APPLICABLE` |
+| `field_completeness_band` | `COMPLETE`, `PARTIAL`, `SPARSE`, `NOT_APPLICABLE` |
+| `sample_adequacy_band` | `ADEQUATE`, `THIN_SAMPLE`, `CONCENTRATED`, `INSUFFICIENT`, `NOT_APPLICABLE` |
+| `stratum_balance_band` | `BALANCED`, `SKEWED`, `STRATUM_MISSING`, `NOT_EVALUATED` |
+| `identity_resolution_band` | `CLEAN`, `UNRESOLVED_PRESENT`, `NOT_EVALUATED` |
+
+`NOT_APPLICABLE` and `NOT_EVALUATED` mean the spec has no thresholds for that band, or the run had nothing to evaluate it on. They are not passes. Gate on the band you need.
+
+An `assess` policy routes on them directly:
+
+```yaml
+rules:
+  - name: insufficient_sample_blocks_market_claim
+    when:
+      coverage:
+        signals:
+          sample_adequacy_band: INSUFFICIENT
+    then:
+      decision_band: BLOCK
+      risk_code: INSUFFICIENT_STATISTICAL_BASIS
+```
+
+A complete policy is in [`tests/fixtures/market_claim.assess.yaml`](./tests/fixtures/market_claim.assess.yaml).
+
+## How It Works
+
+**Inputs.** One observed file with one row per entity, and a spec naming the columns and thresholds. CSV, TSV, JSONL, Parquet or XLSX (`FILE.xlsx#Sheet`).
+
+**Denominators.** Bind every one you have.
+
+| Flag | Gives |
+| :--- | :--- |
+| `--universe NAME=PATH` (repeatable) | Matched / claimed entities, named missing and extra keys. With several rosters, each is reported, pairwise agreement (Jaccard) is measured, and the roster with the lowest confirmed coverage governs the headline. |
+| `--declared-total N` or `--declared FILE` | Observed weight over the declared total, the unexplained gap, over-coverage. |
+| neither | `UNKNOWN_UNIVERSE`. |
+
+**Sample shape.** `n` is the number of entities carrying the value. `n_eff` is the Kish effective sample size, `(Σw)² / Σw²`: forty loans where one is 84% of the balance have an `n_eff` of 1.4. `n_indep` counts independent origins: rows that share any origin id are one observation, and rows with no origin at all are counted together as one.
+
+**Unresolved identities.** With `--canon-status-col`, only `resolved` records are matched to a roster. The interval's upper bound assumes every `unresolved` or `ambiguous` record is one of the missing entities.
+
+**Strata.** With `--stratify-by` and a roster that carries the same column, each stratum's coverage is reported. A stratum the roster has and the observed records lack is `STRATUM_MISSING`, however high overall coverage is.
+
+## The Spec File
+
+```yaml
+schema_version: 1
+spec_id: cmbs.market_weighted_avg.v1
+claim_type: weighted_average   # exact_sum | weighted_average | market_estimate | inventory_list
+
+columns:
+  key: [canon_loan_id]
+  value: dscr
+  weight: current_balance
+  canon_status: canon_resolution_status
+  origin: origin_filing_ids
+  stratify_by: property_type
+
+thresholds:
+  universe:
+    complete_min: 0.98          # >= 0.98 -> COMPLETE
+    partial_min: 0.70           # [0.70, 0.98) -> PARTIAL_KNOWN_MISSING; below -> INSUFFICIENT
+    over_coverage_max: 1.005    # above -> OVER_COVERAGE
+    universe_agreement_min: 0.95
+    allow_unknown_universe: false
+  field_completeness:
+    complete_min: 0.95
+    partial_min: 0.75
+  sample_adequacy:
+    min_n_adequate: 30
+    min_n_thin: 10
+    min_n_eff_adequate: 15.0
+    min_n_eff_thin: 5.0
+    min_n_indep_adequate: 10
+    min_n_indep_thin: 3
+    max_top_1_share: 0.25
+  stratum_balance:
+    min_stratum_coverage: 0.50
+```
+
+Every `thresholds` section is optional; a band with no section is not evaluated. Unknown fields are refused, so a typo cannot silently turn a check off. `coverage --input-schema` prints the JSON Schema.
+
+## Installation
+
+There is no published release yet. Build from source:
+
+```bash
+git clone https://github.com/cmdrvl/coverage && cd coverage
+cargo build --release
+./target/release/coverage --version
+```
+
+After the first release, `brew install cmdrvl/tap/coverage` and [`scripts/install.sh`](./scripts/install.sh) will work as they do for the other spine tools.
+
+## CLI Reference
+
+```text
+coverage <OBSERVED> --spec <SPEC> [OPTIONS]
+```
+
+| Flag | Meaning |
+| :--- | :--- |
+| `--spec <PATH>` | The `coverage.spec.v0` YAML. Required. |
+| `--key <COL[,COL...]>` | Entity key column(s). Overrides the spec. |
+| `--value <COL>` | The column the claim is about. |
+| `--weight <COL>` | Weight or balance column, for mass coverage and `n_eff`. |
+| `--universe <NAME=PATH>` | A roster. Repeatable. |
+| `--universe-key <COL[,COL...]>` | Key column(s) in the rosters. Default: the observed key names. |
+| `--declared-total <DECIMAL>` | Declared aggregate total. |
+| `--declared <PATH>` | The declared total from a file: JSON `{"declared_total": "..."}` or a one-row table with a `declared_total` column. |
+| `--origin-col <COL>` | Origin source ids, for `n_indep`. A JSON array of strings, or ids separated by `\|` or `;`. |
+| `--canon-status-col <COL>` | `resolved`, `unresolved` or `ambiguous`. |
+| `--stratify-by <COL>` | Stratum column. |
+| `--lock <LOCKFILE>` | Check every bound file against a `lock.v0` lockfile. Repeatable. |
+| `--delimiter <DELIM>` | Force a CSV delimiter: `comma`, `tab`, `semicolon`, `pipe`, `caret`, `0xNN` or one character. |
+| `--json` | One JSON object on one line. |
+| `--out <PATH>` | Write the report to a file instead of stdout. |
+| `--sample-missing <N>` | Most keys named in each sample list. Default 25. Counts are always complete. |
+| `--no-witness` | Do not record the run in the witness ledger. |
+| `--describe`, `--schema`, `--input-schema`, `--version` | Print the operator contract, the report schema, the spec-file schema, the version. |
+
+Subcommands, all read-only: `capabilities --json`, `robot-docs guide`, `doctor [health|triage|capabilities|robot-docs] [--json]`, `witness <query|last|count>`.
+
+## Agent / CI Integration
+
+```bash
+coverage --describe          # the operator contract: flags, exits, refusals, bands
+coverage robot-docs guide    # a short guide written for agents
+coverage doctor triage --json
+```
+
+A full chain:
+
+```bash
+# loans_canon.csv: keys resolved by canon. evidence.lock.json: written by lock.
+coverage loans_canon.csv --spec market.coverage.yaml \
+  --universe market=all_300_loans.csv --lock evidence.lock.json \
+  --json > coverage.report.json || [ $? -eq 1 ]
+assess verify.report.json coverage.report.json --policy market_claim.yaml --json
+```
+
+Evaluation runs append one record to `~/.cmdrvl/state/witness/witness.jsonl` (or `$EPISTEMIC_WITNESS`). A ledger failure is reported on stderr and never changes the output or the exit code.
+
+## Refusal Codes
+
+| Code | When |
+| :--- | :--- |
+| `E_IO` | A file cannot be read, or a lockfile cannot be parsed. |
+| `E_UNREADABLE_TABLE` | A file is not a table the reader understands. `detail.reader_code` says why. |
+| `E_EMPTY_INPUT` | The observed file or a roster has no rows. |
+| `E_BAD_SPEC` | The spec is malformed, or lacks what the bound inputs need. |
+| `E_MISSING_COLUMN` | A named column is absent, or its name appears twice. |
+| `E_DUPLICATE_KEY` | A key repeats. Twelve monthly rows for one loan are not twelve loans. |
+| `E_BAD_CELL` | A null key or weight, a number that is not a plain decimal, an unknown canon status, a malformed origin list. |
+| `E_NEGATIVE_WEIGHT` | A weight below zero. |
+| `E_ZERO_TOTAL_WEIGHT` | The weights sum to zero. |
+| `E_NON_FINITE_VALUE` | `NaN` or infinity. |
+| `E_AMBIGUOUS_DENOMINATOR` | Both `--declared-total` and `--declared`. |
+| `E_BAD_DENOMINATOR` | The declared total is not a positive decimal. |
+| `E_INPUT_DRIFT` | `--lock`: a bound file's bytes differ from the lock. |
+| `E_INPUT_NOT_LOCKED` | `--lock`: a bound file is not a member of any given lock. |
+
+`refusal.detail.hint` says what to do next.
+
+## Limitations
+
+- **One row per entity.** Panels (loan by month) must be reduced to one period first.
+- **Keys are compared byte for byte.** `LN-001` and `ln-001` are different entities. Run `canon` first.
+- **Numbers are plain decimals.** `1,000`, `$5` and `(100)` are refused, not parsed.
+- **No ancestry from `decoding` reports yet.** `--decoding` is not implemented; pass origin ids in a column with `--origin-col`.
+- **No estimates.** coverage reports what is covered. It does not extrapolate to what is missing or compute confidence intervals.
+- **Files are read into memory.**
+
+## Spec
+
+[`docs/PLAN_COVERAGE.md`](./docs/PLAN_COVERAGE.md) is the design. Its Part III lists what v0 implements and the decisions made where the design was silent.
+
+## Development
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+See [`AGENTS.md`](./AGENTS.md).
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+MIT. See [LICENSE](./LICENSE).

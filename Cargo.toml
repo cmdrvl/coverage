@@ -1,0 +1,41 @@
+[package]
+name = "coverage"
+version = "0.1.0"
+edition = "2024"
+authors = ["CMD+RVL <engineering@cmdrvl.com>"]
+description = "Deterministic population coverage and statistical adequacy: how much of the claimed population the observed records represent, and whether that supports the claim."
+license = "MIT"
+repository = "https://github.com/cmdrvl/coverage"
+readme = "README.md"
+keywords = ["coverage", "sampling", "provenance", "data-quality", "cli"]
+categories = ["command-line-utilities", "science"]
+
+[lib]
+name = "coverage"
+path = "src/lib.rs"
+
+[[bin]]
+name = "coverage"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+cmdrvl-core = { git = "https://github.com/cmdrvl/core", rev = "b586ad301501142a663c9905ea243ba268047125", default-features = false }
+cmdrvl-tabular = { git = "https://github.com/cmdrvl/tabular", rev = "f461f34" }
+num-bigint = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+
+[dev-dependencies]
+jsonschema = { version = "0.63.1", default-features = false }
+proptest = "1"
+spine-rules = { git = "https://github.com/cmdrvl/spine-rules" }
+tempfile = "3.27.0"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
