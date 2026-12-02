@@ -174,7 +174,7 @@ Before committing changed code, run UBS on the changed files.
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `.github/workflows/ci.yml` | PR, push to `main`, published release | fmt, clippy, test, release build |
+| `.github/workflows/ci.yml` | PR, push to `main`, published release | fmt, clippy, test; a three-OS release build on published releases only |
 | `.github/workflows/release.yml` | Manual dispatch or push to `main` affecting `Cargo.toml` | Builds archives for five targets, signs checksums, publishes the release, updates the Homebrew tap |
 
 Release constraints:
