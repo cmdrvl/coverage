@@ -501,7 +501,7 @@ Not implemented:
 
 - **`--decoding`.** The flag is not accepted. A decoding report carries ancestry per claim, and the design does not say how a claim maps to an observed row. Origin ids come from a column (`--origin-col`) only. Tracked as a bead.
 - **Phase 0** (a prototype before the Rust build) was skipped. The band vocabulary was instead checked by running real v0 reports through the released `assess` with the policy in `tests/fixtures/market_claim.assess.yaml`.
-- **Phase 2**: no release, no Homebrew formula, no fixtures in `assess` or `pack`.
+- **Phase 2**: v0.1.0 is released with a Homebrew formula. There are no fixtures in `assess` or `pack` yet.
 
 ## Departures from Parts I and II
 
@@ -523,7 +523,7 @@ Not implemented:
 - `PARTIAL`: otherwise, if any of `PARTIAL_KNOWN_MISSING`, field `PARTIAL`, `THIN_SAMPLE`, `SKEWED`, `UNRESOLVED_PRESENT`.
 - `ADEQUATE`: otherwise. `UNKNOWN_UNIVERSE` with `allow_unknown_universe: true` does not lower the outcome; the band still says `UNKNOWN_UNIVERSE`.
 
-**Sample band order.** `INSUFFICIENT` if `n`, `n_eff` or `n_indep` is below its thin floor; else `CONCENTRATED` if the top-1 share exceeds `max_top_1_share`; else `THIN_SAMPLE` if any is below its adequate floor; else `ADEQUATE`. Only the floors the spec names are applied.
+**Sample band order.** `INSUFFICIENT` if `n` is 0, if `require_ancestry` is set and a value-bearing entity has no origin, or if `n`, `n_eff` or `n_indep` is below its thin floor; else `CONCENTRATED` if the top-1 share exceeds `max_top_1_share`; else `THIN_SAMPLE` if any is below its adequate floor; else `ADEQUATE`. Only the floors the spec names are applied.
 
 **Thresholds are inclusive at the floor**: a ratio equal to `complete_min` is `COMPLETE`. `over_coverage_max` and `max_top_1_share` are exclusive: a ratio equal to the maximum passes.
 
@@ -538,6 +538,10 @@ Not implemented:
 **`n`.** With a value column, the entities whose value is non-null; without one, all entities. `n_eff` and the top shares use the weights of the same entities.
 
 **Field completeness** is the lower of the count ratio and, when there is a weight column, the mass ratio.
+
+**No row carries the value (bd-2kh).** This is a finding, not a refusal: `non_null_count` 0, `count_ratio` 0, `mass_ratio` 0, `n` 0, `n_eff` and the top shares null, `n_indep` 0. With a `sample_adequacy` section the band is `INSUFFICIENT` whichever floors are named. `E_ZERO_TOTAL_WEIGHT` is kept for weights that cannot be used: all observed weights sum to zero, or value-bearing rows exist and their weights sum to zero. This narrows the table in Part II, which refused whenever the value-bearing weights summed to zero.
+
+**`require_ancestry` (bd-w93).** When true, an origin column must be named, and every value-bearing entity must carry at least one origin id. If any does not (`origin_missing_entities` > 0) the sample band is `INSUFFICIENT`. `require_ancestry: true` counts as a threshold on its own, so a `sample_adequacy` section may hold nothing else.
 
 **Strata.** A stratum band needs a roster that carries the stratum column (`E_MISSING_COLUMN` if a bound roster lacks it). Coverage per stratum is matched over claimed, using the roster's stratum for each entity. With no roster the band is `NOT_EVALUATED` and only observed counts per stratum are listed.
 

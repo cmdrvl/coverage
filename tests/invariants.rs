@@ -181,12 +181,8 @@ proptest! {
         let order: Vec<usize> = (0..rows.len()).collect();
         let universes = [roster("a", claimed.min(rows.len()), absent)];
         let report = run(&observed(&rows, &order, 1), &universes);
-        if report.get("refusal").is_some() {
-            // Only possible when no value-bearing row exists.
-            prop_assert_eq!(&report["refusal"], "E_ZERO_TOTAL_WEIGHT");
-            prop_assert!(rows.iter().all(|row| !row.has_value));
-            return Ok(());
-        }
+        // Every generated weight is positive, so nothing here can refuse.
+        prop_assert!(report.get("refusal").is_none(), "refused: {}", report);
         let metrics = &report["metrics"];
         let number = |value: &Value| value.as_f64().unwrap();
 
@@ -214,6 +210,15 @@ proptest! {
         let sample = &metrics["sample_adequacy"];
         let n = sample["n"].as_u64().unwrap();
         prop_assert_eq!(n, rows.iter().filter(|row| row.has_value).count() as u64);
+        if n == 0 {
+            // No row carries the value: an empty sample, not a refusal.
+            prop_assert!(sample["n_eff"].is_null() && sample["top_1_weight_share"].is_null());
+            prop_assert_eq!(sample["n_indep"].as_u64(), Some(0));
+            prop_assert_eq!(number(&metrics["field_completeness"]["count_ratio"]), 0.0);
+            prop_assert_eq!(number(&metrics["field_completeness"]["mass_ratio"]), 0.0);
+            prop_assert_eq!(&report["signals"]["sample_adequacy_band"], "INSUFFICIENT");
+            return Ok(());
+        }
         let n_eff = number(&sample["n_eff"]);
         prop_assert!(n_eff >= 1.0 && n_eff <= n as f64 + 1e-6, "n_eff {} for n {}", n_eff, n);
         let n_indep = sample["n_indep"].as_u64().unwrap();

@@ -69,7 +69,7 @@
             "min_n_indep_adequate": { "type": "integer", "minimum": 0 },
             "min_n_indep_thin": { "type": "integer", "minimum": 0 },
             "max_top_1_share": { "$ref": "#/$defs/share", "description": "A top-1 weight share above this is CONCENTRATED." },
-            "require_ancestry": { "type": "boolean", "default": false, "description": "When true, an origin column must be configured." }
+            "require_ancestry": { "type": "boolean", "default": false, "description": "When true, an origin column must be configured and every value-bearing row must carry an origin id; a row without one makes the sample band INSUFFICIENT." }
           }
         },
         "stratum_balance": {

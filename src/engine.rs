@@ -533,7 +533,10 @@ pub fn evaluate(request: &Request<'_>) -> Result<Evaluation, Refusal> {
             )
         })
         .transpose()?;
-    if bearing_mass.as_ref().is_some_and(ExactDecimal::is_zero) {
+    // No row carrying a value is a finding (completeness 0, n = 0), not a
+    // weight problem, as long as the observed rows themselves have weight.
+    let no_weight = |mass: &Option<ExactDecimal>| mass.as_ref().is_some_and(ExactDecimal::is_zero);
+    if no_weight(&observed_mass) || (!bearing.is_empty() && no_weight(&bearing_mass)) {
         return Err(refuse(
             RefusalCode::ZeroTotalWeight,
             json!({
@@ -754,7 +757,8 @@ pub fn evaluate(request: &Request<'_>) -> Result<Evaluation, Refusal> {
         None => (None, FieldBand::NotApplicable),
         Some(value_column) => {
             let count_ratio = Ratio::from_counts(n, total);
-            // `bearing_mass` is not zero here, so `observed_mass` is positive.
+            // `observed_mass` is positive here; `bearing_mass` is zero only
+            // when no row carries the value.
             let mass_ratio = match (&bearing_mass, &observed_mass) {
                 (Some(bearing_mass), Some(observed_mass)) => {
                     Some(Ratio::of(bearing_mass, observed_mass))
@@ -818,7 +822,13 @@ pub fn evaluate(request: &Request<'_>) -> Result<Evaluation, Refusal> {
             (Some(shape), Some(max)) => shape.top_1_share > Ratio::from_decimal(max),
             _ => false,
         };
-        if below_count(Some(n), thresholds.min_n_thin)
+        // Required ancestry that a value-bearing row does not carry cannot
+        // support any independence claim, whatever floors are named.
+        let ancestry_missing = thresholds.require_ancestry
+            && independence.is_some_and(|(_, unknown)| unknown > 0);
+        if n == 0
+            || ancestry_missing
+            || below_count(Some(n), thresholds.min_n_thin)
             || below_n_eff(&thresholds.min_n_eff_thin)
             || below_count(n_indep, thresholds.min_n_indep_thin)
         {

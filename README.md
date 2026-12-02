@@ -167,15 +167,17 @@ Every `thresholds` section is optional; a band with no section is not evaluated.
 
 ## Installation
 
-There is no published release yet. Build from source:
+```bash
+brew install cmdrvl/tap/coverage
+```
+
+Or use [`scripts/install.sh`](./scripts/install.sh), or build from source:
 
 ```bash
 git clone https://github.com/cmdrvl/coverage && cd coverage
 cargo build --release
 ./target/release/coverage --version
 ```
-
-After the first release, `brew install cmdrvl/tap/coverage` and [`scripts/install.sh`](./scripts/install.sh) will work as they do for the other spine tools.
 
 ## CLI Reference
 
@@ -238,7 +240,7 @@ Evaluation runs append one record to `~/.cmdrvl/state/witness/witness.jsonl` (or
 | `E_DUPLICATE_KEY` | A key repeats. Twelve monthly rows for one loan are not twelve loans. |
 | `E_BAD_CELL` | A null key or weight, a number that is not a plain decimal, an unknown canon status, a malformed origin list. |
 | `E_NEGATIVE_WEIGHT` | A weight below zero. |
-| `E_ZERO_TOTAL_WEIGHT` | The weights sum to zero. |
+| `E_ZERO_TOTAL_WEIGHT` | The weights sum to zero. A value column that is empty on every row is not this: it reports `SPARSE` and `n` 0. |
 | `E_NON_FINITE_VALUE` | `NaN` or infinity. |
 | `E_AMBIGUOUS_DENOMINATOR` | Both `--declared-total` and `--declared`. |
 | `E_BAD_DENOMINATOR` | The declared total is not a positive decimal. |

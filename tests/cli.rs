@@ -638,6 +638,104 @@ fn field_completeness_takes_the_worse_of_count_and_mass() {
 }
 
 #[test]
+fn no_row_carrying_the_value_is_a_finding_not_a_refusal() {
+    let sandbox = Sandbox::new();
+    // Three loans with balances 100, 200, 300 and no DSCR on any of them:
+    // 0 of 3 by count, 0 of 600 by mass, n = 0.
+    let observed = sandbox.write("o.csv", "id,v,w\na,,100\nb,,200\nc,,300\n");
+    let thresholds = "  universe:\n    complete_min: 0.9\n    partial_min: 0.5\n    allow_unknown_universe: true\n  field_completeness:\n    complete_min: 0.95\n    partial_min: 0.75\n  sample_adequacy:\n    max_top_1_share: 0.9\n";
+    let spec = sandbox.write(
+        "s.yaml",
+        spec_yaml("  key: id\n  value: v\n  weight: w\n", thresholds),
+    );
+    let output = sandbox.run(&[&observed, "--spec", &spec, "--json"]);
+    assert_eq!(exit(&output), 1);
+    let report = json(&output);
+    let field = &report["metrics"]["field_completeness"];
+    assert_eq!(field["non_null_count"], 0);
+    assert_eq!(field["count_ratio"], 0.0);
+    assert_eq!(field["mass_ratio"], 0.0);
+    assert_eq!(signal(&report, "field_completeness_band"), "SPARSE");
+    let sample = &report["metrics"]["sample_adequacy"];
+    assert_eq!(sample["n"], 0);
+    assert_eq!(sample["n_eff"], Value::Null);
+    // No floor on n is named; an empty sample is INSUFFICIENT all the same.
+    assert_eq!(signal(&report, "sample_adequacy_band"), "INSUFFICIENT");
+    assert_eq!(report["outcome"], "INADEQUATE");
+
+    // Weights that sum to zero still refuse, with or without a value column.
+    let zero = sandbox.write("zero.csv", "id,v,w\na,,0\nb,,0\n");
+    refused(&sandbox, &[&zero, "--spec", &spec], "E_ZERO_TOTAL_WEIGHT");
+    let no_value = sandbox.write(
+        "no_value.yaml",
+        spec_yaml(
+            "  key: id\n  weight: w\n",
+            "  universe:\n    complete_min: 0.9\n    partial_min: 0.5\n    allow_unknown_universe: true\n",
+        ),
+    );
+    refused(
+        &sandbox,
+        &[&zero, "--spec", &no_value],
+        "E_ZERO_TOTAL_WEIGHT",
+    );
+}
+
+#[test]
+fn required_ancestry_missing_on_a_row_is_insufficient() {
+    let sandbox = Sandbox::new();
+    let thresholds = "  universe:\n    complete_min: 0.9\n    partial_min: 0.5\n    allow_unknown_universe: true\n  sample_adequacy:\n    require_ancestry: true\n";
+    let spec = sandbox.write(
+        "s.yaml",
+        spec_yaml("  key: id\n  value: v\n  origin: origin\n", thresholds),
+    );
+    let run = |name: &str, rows: &str| {
+        let observed = sandbox.write(name, format!("id,v,origin\n{rows}"));
+        let output = sandbox.run(&[&observed, "--spec", &spec, "--json"]);
+        (exit(&output), json(&output))
+    };
+
+    // b carries a value and no origin.
+    let (code, report) = run("one_blank.csv", "a,1,f1\nb,2,\nc,3,f3\n");
+    assert_eq!(
+        report["metrics"]["sample_adequacy"]["origin_missing_entities"], 1,
+        "{report}"
+    );
+    assert_eq!(signal(&report, "sample_adequacy_band"), "INSUFFICIENT");
+    assert_eq!(report["outcome"], "INADEQUATE");
+    assert_eq!(code, 1);
+
+    let (_, report) = run("all_blank.csv", "a,1,\nb,2,\nc,3,\n");
+    assert_eq!(
+        report["metrics"]["sample_adequacy"]["origin_missing_entities"],
+        3
+    );
+    assert_eq!(signal(&report, "sample_adequacy_band"), "INSUFFICIENT");
+
+    // Every value-bearing row has an origin; b has neither value nor origin
+    // and is outside the sample.
+    let (code, report) = run("complete.csv", "a,1,f1\nb,,\nc,3,f3\n");
+    assert_eq!(
+        report["metrics"]["sample_adequacy"]["origin_missing_entities"],
+        0
+    );
+    assert_eq!(signal(&report, "sample_adequacy_band"), "ADEQUATE");
+    assert_eq!(report["outcome"], "ADEQUATE");
+    assert_eq!(code, 0);
+
+    // Without require_ancestry a blank origin does not lower the band.
+    let lax = sandbox.write(
+        "lax.yaml",
+        spec_yaml(
+            "  key: id\n  value: v\n  origin: origin\n",
+            "  universe:\n    complete_min: 0.9\n    partial_min: 0.5\n    allow_unknown_universe: true\n  sample_adequacy:\n    min_n_thin: 1\n    require_ancestry: false\n",
+        ),
+    );
+    let observed = sandbox.write("lax.csv", "id,v,origin\na,1,f1\nb,2,\n");
+    let report = json(&sandbox.run(&[&observed, "--spec", &lax, "--json"]));
+    assert_eq!(signal(&report, "sample_adequacy_band"), "ADEQUATE");
+}
+
+#[test]
 fn sample_bands_follow_n_and_n_eff() {
     let sandbox = Sandbox::new();
     let thresholds = "  universe:\n    complete_min: 0.9\n    partial_min: 0.5\n    allow_unknown_universe: true\n  sample_adequacy:\n    min_n_adequate: 30\n    min_n_thin: 10\n    min_n_eff_adequate: 15.0\n    min_n_eff_thin: 5.0\n";

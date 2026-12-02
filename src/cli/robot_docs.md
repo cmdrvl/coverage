@@ -56,6 +56,8 @@ Reading the report (coverage.report.v0, one JSON object on one line):
 - `entity_coverage_interval`: [confirmed, upper bound]. They differ when canon left records unresolved: the upper bound assumes each unresolved record is one of the missing entities.
 - `missing_sample`: up to --sample-missing keys the governing roster claims and the observed records lack. The counts are always complete.
 - Masses are exact decimal strings. Ratios are numbers rounded half-up to 6 places; bands are decided on the exact values, not the rounded ones.
+- A value column that is empty on every row is a finding, not a refusal: field completeness 0 (SPARSE), `n` 0, sample band INSUFFICIENT.
+- `require_ancestry: true` makes the sample band INSUFFICIENT when any value-bearing row has no origin id (`origin_missing_entities` > 0).
 - A band is NOT_APPLICABLE or NOT_EVALUATED when the spec has no thresholds section for it or the run has nothing to evaluate it on. That is not a pass: gate on the band you need.
 
 Refusals (`outcome: REFUSAL`, exit 2, `refusal.code`):

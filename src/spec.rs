@@ -353,7 +353,8 @@ impl Spec {
                     || thresholds.min_n_thin.is_some()
                     || thresholds.needs_weight()
                     || thresholds.min_n_indep_adequate.is_some()
-                    || thresholds.min_n_indep_thin.is_some();
+                    || thresholds.min_n_indep_thin.is_some()
+                    || thresholds.require_ancestry;
                 if !declares_a_floor {
                     return Err(bad(format!("{section} declares no threshold")));
                 }
