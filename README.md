@@ -11,6 +11,8 @@
 
 </div>
 
+> **Try `coverage` offline in your browser:** Walk through the interactive 4-step CMBS pari passu, over-coverage, and Kish `n_eff` demo plus a copy-ready Claude Artifact prompt at **[cmdrvl.com/tools/coverage/](https://cmdrvl.com/tools/coverage/)** (zero uploads, works offline) · Browse all 17 interactive CLI demos at **[cmdrvl.com/tools/](https://cmdrvl.com/tools/)**.
+
 ---
 
 An answer can be grounded in authentic filings, pass every row rule, add up exactly, and still not support what it says:
@@ -275,3 +277,16 @@ See [`AGENTS.md`](./AGENTS.md).
 ## License
 
 MIT. See [LICENSE](./LICENSE).
+
+---
+
+## Part of the CMD+RVL Open-Source Suite
+
+- **Interactive offline demo & Claude Artifact prompt: [cmdrvl.com/tools/coverage/](https://cmdrvl.com/tools/coverage/)**
+- **`canon`** ([demo](https://cmdrvl.com/tools/canon/) · [GitHub](https://github.com/cmdrvl/canon)) — resolve messy identifiers and entities against versioned local registries
+- **`verify`** ([live WASM demo](https://cmdrvl.com/tools/verify/) · [GitHub](https://github.com/cmdrvl/verify)) — evaluate declared constraints and ground quotes against pinned sources
+- **`assess`** ([demo](https://cmdrvl.com/tools/assess/) · [GitHub](https://github.com/cmdrvl/assess)) — classify an evidence bundle into `PROCEED`, `PROCEED_WITH_RISK`, `ESCALATE`, or `BLOCK`
+- **`decoding`** ([demo](https://cmdrvl.com/tools/decoding/) · [GitHub](https://github.com/cmdrvl/decoding)) — settle conflicting multi-source claims with source-ancestry deduplication
+- **`pack`** ([live WASM demo](https://cmdrvl.com/tools/pack/) · [GitHub](https://github.com/cmdrvl/pack)) — seal locks, coverage reports, and assessments into an offline-verifiable evidence pack
+
+Browse all 17 interactive CLI demos at **[cmdrvl.com/tools/](https://cmdrvl.com/tools/)**, embed browser verification with **[`@cmdrvl/web`](https://github.com/cmdrvl/web)**, or inspect the full open-source suite at **[github.com/cmdrvl](https://github.com/cmdrvl)**.
