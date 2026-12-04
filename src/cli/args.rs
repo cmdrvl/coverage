@@ -14,7 +14,7 @@ use clap::{Args as ClapArgs, Parser, Subcommand};
     disable_version_flag = true
 )]
 pub struct Args {
-    /// Observed dataset (CSV, TSV, JSONL, Parquet, or XLSX as FILE.xlsx#Sheet).
+    /// Observed table or verified PACK_DIR#MEMBER (append #Sheet to workbooks).
     #[arg(value_name = "OBSERVED")]
     pub observed: Option<PathBuf>,
 
@@ -38,17 +38,25 @@ pub struct Args {
     #[arg(long, value_name = "NAME=PATH")]
     pub universe: Vec<String>,
 
-    /// Key column(s) in the universe files, comma-separated (default: the observed key).
-    #[arg(long, value_name = "COL[,COL...]", value_delimiter = ',')]
+    /// Universe key(s), as COL[,COL...] fallback or NAME=COL[,COL...] per roster.
+    #[arg(long, value_name = "[NAME=]COL[,COL...]")]
     pub universe_key: Vec<String>,
 
     /// Declared aggregate total the observed weights are measured against.
     #[arg(long, value_name = "DECIMAL", allow_hyphen_values = true)]
     pub declared_total: Option<String>,
 
-    /// File carrying the declared total: JSON {"declared_total": "..."} or a one-row table with a declared_total column.
+    /// File or verified pack member carrying the declared total.
     #[arg(long, value_name = "PATH")]
     pub declared: Option<PathBuf>,
+
+    /// Declared total field (JSON key, JSON Pointer, or table column).
+    #[arg(long, value_name = "FIELD")]
+    pub declared_field: Option<String>,
+
+    /// Select exactly one declared table row by matching COL=VALUE.
+    #[arg(long, value_name = "COL=VALUE")]
+    pub declared_row: Option<String>,
 
     /// Column holding origin source id(s), for n_indep (overrides the spec).
     #[arg(long, value_name = "COL")]

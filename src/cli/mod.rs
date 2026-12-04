@@ -6,21 +6,22 @@ pub mod args;
 mod doctor;
 mod human;
 mod input;
+mod pack_input;
 mod witness;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::PathBuf;
 
 use clap::{CommandFactory, FromArgMatches};
 use cmdrvl_core::exact_decimal::ExactDecimal;
-use cmdrvl_core::hash::{Algorithm, hash_bytes};
 use serde_json::json;
 
-use crate::engine::{Request, Universe, evaluate};
+use crate::engine::{Request, Universe};
+use crate::memory::parse_declared_total;
 use crate::refusal::{Refusal, RefusalCode, refuse};
 use crate::report::{
-    ColumnsInfo, DeclaredInfo, FileInfo, Inputs, Outcome, REPORT_VERSION, Report, SpecInfo, TOOL,
-    UniverseInfo,
+    ColumnsInfo, DeclaredInfo, FileInfo, Inputs, Outcome, Report, SpecInfo, UniverseInfo,
 };
 use crate::spec::{Columns, Spec};
 
@@ -146,6 +147,57 @@ fn parse_universe(binding: &str) -> Result<(String, PathBuf), Refusal> {
     }
 }
 
+#[derive(Default)]
+struct RosterKeys {
+    fallback: Vec<String>,
+    overrides: BTreeMap<String, Vec<String>>,
+}
+
+fn resolve_roster_keys(
+    flags: &[String],
+    bindings: &[(String, PathBuf)],
+    observed_key: &[String],
+) -> Result<RosterKeys, Refusal> {
+    let mut keys = RosterKeys::default();
+    for flag in flags {
+        let bad_key = |problem: &str| {
+            refuse(
+                RefusalCode::BadSpec,
+                json!({
+                    "flag": "--universe-key", "binding": flag, "problem": problem,
+                }),
+            )
+        };
+        let (alias, columns) = match flag.split_once('=') {
+            Some((alias, columns)) => (Some(alias), columns),
+            None => (None, flag.as_str()),
+        };
+        let columns: Vec<String> = columns.split(',').map(str::to_owned).collect();
+        if columns.iter().any(String::is_empty) || columns.len() != observed_key.len() {
+            return Err(bad_key(
+                "supply one nonempty column per observed key column",
+            ));
+        }
+        if let Some(alias) = alias {
+            if !bindings.iter().any(|(name, _)| name == alias) {
+                return Err(bad_key("unknown universe alias"));
+            }
+            if keys.overrides.insert(alias.to_owned(), columns).is_some() {
+                return Err(bad_key("duplicate universe key mapping"));
+            }
+        } else {
+            if !keys.fallback.is_empty() {
+                return Err(bad_key("duplicate fallback universe key"));
+            }
+            keys.fallback = columns;
+        }
+    }
+    if keys.fallback.is_empty() {
+        keys.fallback = observed_key.to_vec();
+    }
+    Ok(keys)
+}
+
 /// The spec's columns with the command-line overrides applied.
 fn resolve_columns(spec: &Spec, args: &Args) -> Columns {
     let pick = |flag: &Option<String>, spec: &Option<String>| flag.clone().or_else(|| spec.clone());
@@ -175,21 +227,21 @@ fn evaluate_files(
             json!({ "input": "spec", "path": spec_path.to_string_lossy(), "error": error.to_string() }),
         )
     })?;
-    trail.files.push(Loaded {
-        source: spec_path.to_string_lossy().into_owned(),
-        sha256: hash_bytes(Algorithm::Sha256, &spec_bytes),
-        blake3: hash_bytes(Algorithm::Blake3, &spec_bytes),
-        bytes: spec_bytes.len() as u64,
-    });
+    trail.files.push(Loaded::from_bytes(spec_path, &spec_bytes));
     let spec = Spec::parse(&spec_bytes)?;
-    trail.spec = Some(SpecInfo {
-        id: spec.spec_id.clone(),
-        claim_type: spec.claim_type.clone(),
-        sha256: hash_bytes(Algorithm::Sha256, &spec_bytes),
-    });
+    let spec_info = SpecInfo::from_bytes(&spec, &spec_bytes);
+    trail.spec = Some(spec_info.clone());
 
     if args.declared_total.is_some() && args.declared.is_some() {
         return Err(refuse(RefusalCode::AmbiguousDenominator, json!({})));
+    }
+    if args.declared.is_none() && (args.declared_field.is_some() || args.declared_row.is_some()) {
+        return Err(refuse(
+            RefusalCode::BadSpec,
+            json!({
+                "problem": "--declared-field and --declared-row require --declared",
+            }),
+        ));
     }
     let bindings = args
         .universe
@@ -197,6 +249,7 @@ fn evaluate_files(
         .map(|binding| parse_universe(binding))
         .collect::<Result<Vec<_>, _>>()?;
     let columns = resolve_columns(&spec, args);
+    let keys = resolve_roster_keys(&args.universe_key, &bindings, &columns.key)?;
     let mut locks = Locks::load(&args.lock)?;
     locks.delimiter = args.delimiter;
 
@@ -212,6 +265,12 @@ fn evaluate_files(
             source: file.source.clone(),
             content_hash: file.sha256.clone(),
             rows: table.rows.len() as u64,
+            pack: file.pack.as_ref().map(|pin| pin.reference.clone()),
+            key_columns: keys
+                .overrides
+                .get(&name)
+                .filter(|key| **key != keys.fallback)
+                .cloned(),
         });
         trail.files.push(file);
         universes.push(Universe { name, table });
@@ -219,12 +278,20 @@ fn evaluate_files(
 
     let mut declared_source = None;
     let declared_total: Option<ExactDecimal> = match (&args.declared_total, &args.declared) {
-        (Some(text), _) => Some(input::parse_declared_total(text)?),
+        (Some(text), _) => Some(parse_declared_total(text)?),
         (None, Some(path)) => {
-            let (file, total) = input::load_declared(path, &locks)?;
+            let (file, total) = input::load_declared(
+                path,
+                &locks,
+                args.declared_field.as_deref(),
+                args.declared_row.as_deref(),
+            )?;
             declared_source = Some(DeclaredInfo {
                 source: file.source.clone(),
                 content_hash: file.sha256.clone(),
+                pack: file.pack.as_ref().map(|pin| pin.reference.clone()),
+                field: args.declared_field.clone(),
+                row_selector: args.declared_row.clone(),
             });
             trail.files.push(file);
             Some(total)
@@ -232,50 +299,32 @@ fn evaluate_files(
         (None, None) => None,
     };
 
-    let evaluation = evaluate(&Request {
+    let request = Request {
         spec: &spec,
         columns: &columns,
-        universe_key: &args.universe_key,
+        universe_key: &keys.fallback,
         observed: &observed,
         universes: &universes,
         declared_total: declared_total.as_ref(),
         sample_limit: args.sample_missing,
-    })?;
-
-    Ok(Report {
-        tool: TOOL,
-        version: REPORT_VERSION,
-        outcome: evaluation.outcome,
-        spec: trail.spec.clone(),
-        inputs: Some(Inputs {
+    };
+    Ok(Report::from_evaluation(
+        crate::engine::evaluate_with_universe_keys(&request, &keys.overrides)?,
+        spec_info,
+        Inputs {
             observed: FileInfo {
                 source: observed_file.source,
                 content_hash: observed_file.sha256,
                 rows: observed.rows.len() as u64,
+                pack: observed_file.pack.map(|pin| pin.reference),
             },
             universes: universe_info,
             declared_total: declared_total.as_ref().map(ExactDecimal::to_key_string),
             declared_source,
-            columns: ColumnsInfo {
-                universe_key: if args.universe_key.is_empty() {
-                    columns.key.clone()
-                } else {
-                    args.universe_key.clone()
-                },
-                key: columns.key,
-                value: columns.value,
-                weight: columns.weight,
-                canon_status: columns.canon_status,
-                origin: columns.origin,
-                stratify_by: columns.stratify_by,
-            },
+            columns: ColumnsInfo::resolved(&columns, &keys.fallback),
             locks: locks.info(),
-        }),
-        metrics: Some(evaluation.metrics),
-        missing_sample: evaluation.missing_sample,
-        policy_signals: evaluation.signals.to_map(),
-        refusal: None,
-    })
+        },
+    ))
 }
 
 /// Evaluate, print the result, record the run.
@@ -309,17 +358,27 @@ fn run_evaluation(
     }
 
     if !args.no_witness {
-        let facts = witness::RunFacts {
-            inputs: trail
-                .files
-                .into_iter()
-                .map(|file| witness::WitnessInput {
-                    path: file.source,
-                    hash: Some(file.blake3),
-                    bytes: Some(file.bytes),
-                })
-                .collect(),
-            params: json!({
+        let mut inputs = Vec::new();
+        let mut seen_manifests = BTreeSet::new();
+        let mut packs = BTreeSet::new();
+        for file in trail.files {
+            if let Some(pin) = file.pack {
+                if seen_manifests.insert((pin.manifest_path.clone(), pin.manifest_hash.clone())) {
+                    inputs.push(witness::WitnessInput {
+                        path: pin.manifest_path,
+                        hash: Some(pin.manifest_hash),
+                        bytes: Some(pin.manifest_bytes),
+                    });
+                }
+                packs.insert((pin.reference, pin.role));
+            }
+            inputs.push(witness::WitnessInput {
+                path: file.source,
+                hash: Some(file.blake3),
+                bytes: Some(file.bytes),
+            });
+        }
+        let mut params = json!({
                 "spec_id": report.spec.as_ref().map(|spec| spec.id.as_str()),
                 "spec_sha256": report.spec.as_ref().map(|spec| spec.sha256.as_str()),
                 "universes": args.universe,
@@ -327,7 +386,29 @@ fn run_evaluation(
                 "locks": args.lock.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>(),
                 "sample_missing": args.sample_missing,
                 "json": args.json,
-            }),
+        });
+        if !packs.is_empty() {
+            params["packs"] = json!(
+                packs
+                    .into_iter()
+                    .map(|(pack, role)| json!({
+                        "pack_id": pack.pack_id, "member": pack.member, "role": role,
+                    }))
+                    .collect::<Vec<_>>()
+            );
+        }
+        if let Some(field) = &args.declared_field {
+            params["declared_field"] = json!(field);
+        }
+        if let Some(selector) = &args.declared_row {
+            params["declared_row"] = json!(selector);
+        }
+        if !args.universe_key.is_empty() {
+            params["universe_key"] = json!(args.universe_key);
+        }
+        let facts = witness::RunFacts {
+            inputs,
+            params,
             outcome: report.outcome.as_str(),
             exit_code,
             output,

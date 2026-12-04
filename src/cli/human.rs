@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use crate::refusal::Refusal;
-use crate::report::{KeyOut, Report};
+use crate::report::{KeyOut, PackRef, Report};
 
 pub fn render(report: &Report) -> String {
     match &report.refusal {
@@ -35,17 +35,25 @@ fn render_verdict(report: &Report) -> String {
     };
     let _ = writeln!(
         out,
-        "Observed: {} ({} rows)",
-        inputs.observed.source, inputs.observed.rows
+        "Observed: {} ({} rows){}",
+        inputs.observed.source,
+        inputs.observed.rows,
+        pack_label(inputs.observed.pack.as_ref())
     );
     let signal = |name: &str| report.policy_signals.get(name).copied().unwrap_or("?");
 
     let _ = writeln!(out, "\nUniverse: {}", signal("universe_band"));
     for roster in &metrics.rosters {
+        let pack = inputs
+            .universes
+            .iter()
+            .find(|input| input.name == roster.name)
+            .and_then(|input| input.pack.as_ref());
         let _ = writeln!(
             out,
-            "  {}: {} of {} entities ({}), {} missing, {} extra; interval [{}, {}]",
+            "  {}{}: {} of {} entities ({}), {} missing, {} extra; interval [{}, {}]",
             roster.name,
+            pack_label(pack),
             roster.matched_entities,
             roster.claimed_universe_entities,
             percent(roster.entity_coverage_ratio),
@@ -66,6 +74,13 @@ fn render_verdict(report: &Report) -> String {
             "  mass: {observed} of {declared} declared ({})",
             percent(ratio)
         );
+        if let Some(pack) = inputs
+            .declared_source
+            .as_ref()
+            .and_then(|source| source.pack.as_ref())
+        {
+            let _ = writeln!(out, "  declared source:{}", pack_label(Some(pack)));
+        }
         match (&universe.over_coverage_delta, &universe.unexplained_gap) {
             (Some(delta), _) => {
                 let _ = writeln!(out, "  over the declared total by {delta}");
@@ -160,6 +175,11 @@ fn render_verdict(report: &Report) -> String {
         );
     }
     out
+}
+
+fn pack_label(pack: Option<&PackRef>) -> String {
+    pack.map(|pack| format!(" [pack {}#{}]", pack.pack_id, pack.member))
+        .unwrap_or_default()
 }
 
 fn render_refusal(refusal: &Refusal) -> String {

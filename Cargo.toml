@@ -1,6 +1,6 @@
 [package]
 name = "coverage"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 authors = ["CMD+RVL <engineering@cmdrvl.com>"]
 description = "Deterministic population coverage and statistical adequacy: how much of the claimed population the observed records represent, and whether that supports the claim."
@@ -17,14 +17,20 @@ path = "src/lib.rs"
 [[bin]]
 name = "coverage"
 path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+default = ["cli"]
+cli = ["dep:clap", "dep:pack", "cmdrvl-tabular/zstd"]
 
 [dependencies]
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive"], optional = true }
 cmdrvl-core = { git = "https://github.com/cmdrvl/core", rev = "b586ad301501142a663c9905ea243ba268047125", default-features = false }
-cmdrvl-tabular = { git = "https://github.com/cmdrvl/tabular", rev = "f461f34" }
+cmdrvl-tabular = { git = "https://github.com/cmdrvl/tabular", rev = "11c752056b71c7aadce249cf5e449f78f03f38d4", default-features = false, features = ["preserve-order"] }
+pack = { git = "https://github.com/cmdrvl/pack", rev = "acc9de5abb973ede1eee9371443fa66897c0fb17", default-features = false, optional = true }
 num-bigint = "0.4"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["arbitrary_precision"] }
 serde_yaml = "0.9"
 
 [dev-dependencies]

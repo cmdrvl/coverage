@@ -191,11 +191,32 @@ pub struct SpecInfo {
     pub sha256: String,
 }
 
+impl SpecInfo {
+    pub(crate) fn from_bytes(spec: &crate::Spec, bytes: &[u8]) -> Self {
+        use cmdrvl_core::hash::{Algorithm, hash_bytes};
+
+        Self {
+            id: spec.spec_id.clone(),
+            claim_type: spec.claim_type.clone(),
+            sha256: hash_bytes(Algorithm::Sha256, bytes),
+        }
+    }
+}
+
+/// The self-verified Pack and the exact member whose bytes were evaluated.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct PackRef {
+    pub pack_id: String,
+    pub member: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FileInfo {
     pub source: String,
     pub content_hash: String,
     pub rows: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pack: Option<PackRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -204,12 +225,22 @@ pub struct UniverseInfo {
     pub source: String,
     pub content_hash: String,
     pub rows: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pack: Option<PackRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_columns: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DeclaredInfo {
     pub source: String,
     pub content_hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pack: Option<PackRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_selector: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -227,6 +258,24 @@ pub struct ColumnsInfo {
     pub canon_status: Option<String>,
     pub origin: Option<String>,
     pub stratify_by: Option<String>,
+}
+
+impl ColumnsInfo {
+    pub(crate) fn resolved(columns: &crate::spec::Columns, universe_key: &[String]) -> Self {
+        Self {
+            universe_key: if universe_key.is_empty() {
+                columns.key.clone()
+            } else {
+                universe_key.to_vec()
+            },
+            key: columns.key.clone(),
+            value: columns.value.clone(),
+            weight: columns.weight.clone(),
+            canon_status: columns.canon_status.clone(),
+            origin: columns.origin.clone(),
+            stratify_by: columns.stratify_by.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -374,6 +423,24 @@ pub struct Report {
 }
 
 impl Report {
+    pub(crate) fn from_evaluation(
+        evaluation: crate::engine::Evaluation,
+        spec: SpecInfo,
+        inputs: Inputs,
+    ) -> Self {
+        Self {
+            tool: TOOL,
+            version: REPORT_VERSION,
+            outcome: evaluation.outcome,
+            spec: Some(spec),
+            inputs: Some(inputs),
+            metrics: Some(evaluation.metrics),
+            missing_sample: evaluation.missing_sample,
+            policy_signals: evaluation.signals.to_map(),
+            refusal: None,
+        }
+    }
+
     pub fn refused(spec: Option<SpecInfo>, refusal: Refusal) -> Self {
         Report {
             tool: TOOL,

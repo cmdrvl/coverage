@@ -107,6 +107,456 @@ fn spec_yaml(columns: &str, thresholds: &str) -> String {
     )
 }
 
+/// Produce a native Pack manifest and materialize the original member bytes.
+fn sealed_pack(sandbox: &Sandbox, files: &[(&str, &[u8])]) -> (String, Value) {
+    let directory = sandbox.dir.path().join("pack");
+    std::fs::create_dir_all(&directory).unwrap();
+    let tar = pack::seal::seal_to_tar_bytes(files, "2026-12-04T00:00:00Z", None).unwrap();
+    let size =
+        usize::from_str_radix(std::str::from_utf8(&tar[124..135]).unwrap().trim(), 8).unwrap();
+    let manifest = &tar[512..512 + size];
+    std::fs::write(directory.join("manifest.json"), manifest).unwrap();
+    for (path, bytes) in files {
+        let member = directory.join(path);
+        std::fs::create_dir_all(member.parent().unwrap()).unwrap();
+        std::fs::write(member, bytes).unwrap();
+    }
+    (
+        directory.to_string_lossy().into_owned(),
+        serde_json::from_slice(manifest).unwrap(),
+    )
+}
+
+#[test]
+fn verified_pack_inputs_emit_provenance_for_every_input_and_in_witness() {
+    // a = 100, b = 200; claimed total 400 and roster a,b,c. Both dimensions are partial.
+    let sandbox = Sandbox::new();
+    let (pack, manifest) = sealed_pack(
+        &sandbox,
+        &[
+            ("observed.csv", b"id,w\na,100\nb,200\n"),
+            ("roster.csv", b"id\na\nb\nc\n"),
+            ("declared.json", br#"{"declared_total":"400"}"#),
+        ],
+    );
+    let spec = sandbox.write("spec.yaml", spec_yaml(
+        "  key: id\n  weight: w\n",
+        "  universe:\n    complete_min: 0.95\n    partial_min: 0.5\n    over_coverage_max: 1.005\n",
+    ));
+    let observed = format!("{pack}#observed.csv");
+    let roster = format!("claimed={pack}#roster.csv");
+    let declared = format!("{pack}#declared.json");
+    let args = [
+        &observed,
+        "--spec",
+        &spec,
+        "--universe",
+        &roster,
+        "--declared",
+        &declared,
+    ];
+    let output = sandbox.run(&[&args[..], &["--json"]].concat());
+    assert_eq!(exit(&output), 1, "{}", stderr(&output));
+    let report = json(&output);
+    assert_eq!(signal(&report, "universe_band"), "PARTIAL_KNOWN_MISSING");
+    assert_eq!(report["metrics"]["universe"]["matched_entities"], 2);
+    assert_eq!(report["metrics"]["universe"]["mass_coverage_ratio"], 0.75);
+    for (input, member) in [
+        (&report["inputs"]["observed"], "observed.csv"),
+        (&report["inputs"]["universes"][0], "roster.csv"),
+        (&report["inputs"]["declared_source"], "declared.json"),
+    ] {
+        assert_eq!(
+            input["pack"],
+            json!({"pack_id":manifest["pack_id"],"member":member})
+        );
+    }
+    let human = sandbox.run(&[&args[..], &["--no-witness"]].concat());
+    assert!(stdout(&human).contains(manifest["pack_id"].as_str().unwrap()));
+    let records = sandbox.ledger_records();
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    assert_eq!(record["params"]["packs"].as_array().unwrap().len(), 3);
+    let files = record["inputs"].as_array().unwrap();
+    let manifest_input: Vec<_> = files
+        .iter()
+        .filter(|file| {
+            file["path"].as_str().is_some_and(|path| {
+                path.ends_with("/manifest.json") || path.ends_with("\\manifest.json")
+            })
+        })
+        .collect();
+    assert_eq!(manifest_input.len(), 1);
+    let bytes = std::fs::read(std::path::Path::new(&pack).join("manifest.json")).unwrap();
+    assert!(
+        manifest_input[0]
+            .to_string()
+            .contains(&cmdrvl_core::hash::hash_bytes(
+                cmdrvl_core::hash::Algorithm::Blake3,
+                &bytes
+            ))
+    );
+}
+
+#[test]
+fn verified_packs_support_differently_named_composite_roster_keys() {
+    let sandbox = Sandbox::new();
+    let second = Sandbox::new();
+    let (first_pack, _) = sealed_pack(&sandbox, &[("roster.csv", b"x,y\na,1\nb,2\n")]);
+    let (second_pack, _) = sealed_pack(&second, &[("roster.csv", b"p,q\nb,2\nc,3\n")]);
+    let observed = sandbox.write("observed.csv", "trust,loan\na,1\nb,2\n");
+    let left = format!("left={first_pack}#roster.csv");
+    let right = format!("right={second_pack}#roster.csv");
+    let spec = sandbox.write("spec.yaml", spec_yaml(
+        "  key: [trust, loan]\n",
+        "  universe:\n    complete_min: 1\n    partial_min: 0.5\n    over_coverage_max: 1.005\n    universe_agreement_min: 0.4\n",
+    ));
+    let base: &[&str] = &[
+        &observed,
+        "--spec",
+        &spec,
+        "--universe",
+        &left,
+        "--universe",
+        &right,
+        "--json",
+    ];
+    for left_key in ["left=x,y", "x,y"] {
+        let output = sandbox.run(
+            &[
+                base,
+                &["--universe-key", left_key, "--universe-key", "right=p,q"],
+            ]
+            .concat(),
+        );
+        let report = json(&output);
+        assert_eq!(exit(&output), 1, "{report:#}");
+        assert_eq!(signal(&report, "universe_agreement_band"), "CONFLICTED");
+        // Left matches 2/2; right matches 1/2. Intersection {b,2}, union has 3.
+        assert_eq!(
+            report["metrics"]["rosters"][0]["entity_coverage_ratio"],
+            1.0
+        );
+        assert_eq!(
+            report["metrics"]["rosters"][1]["entity_coverage_ratio"],
+            0.5
+        );
+        assert_eq!(
+            report["metrics"]["universe_agreement"][0]["jaccard"],
+            0.333333
+        );
+        assert_eq!(report["missing_sample"], json!([["c", "3"]]));
+        assert_eq!(
+            report["metrics"]["rosters"][1]["extra_sample"],
+            json!([["a", "1"]])
+        );
+        assert_eq!(
+            report["inputs"]["universes"][1]["key_columns"],
+            json!(["p", "q"])
+        );
+        if left_key == "x,y" {
+            assert_eq!(
+                report["inputs"]["columns"]["universe_key"],
+                json!(["x", "y"])
+            );
+            assert!(
+                report["inputs"]["universes"][0]
+                    .get("key_columns")
+                    .is_none()
+            );
+        }
+    }
+    for flags in [
+        &["--universe-key", "unknown=x,y"][..],
+        &["--universe-key", "=x,y"],
+        &["--universe-key", "left="],
+        &["--universe-key", "left=x"],
+        &["--universe-key", "left=x,"],
+        &["--universe-key", "left=x,y", "--universe-key", "left=x,y"],
+        &["--universe-key", "x,y", "--universe-key", "x,y"],
+    ] {
+        let output = sandbox.run(&[base, flags].concat());
+        assert_eq!(exit(&output), 2);
+        assert_eq!(json(&output)["refusal"]["code"], "E_BAD_SPEC");
+    }
+}
+
+#[test]
+fn declared_selectors_read_exact_totals_from_verified_packs() {
+    let sandbox = Sandbox::new();
+    let (pack, manifest) = sealed_pack(&sandbox, &[
+        ("summary.json", br#"{"metrics":{"whole/loan":"400","frac":400.25,"invalid":0,"integer":400,"large":18446744073709551616}}"#),
+        ("series.csv", b"date,total\n2026-11-01,400\n2026-12-01,700\n2026-12-01,800\n"),
+    ]);
+    let observed = sandbox.write("observed.csv", "id,w\na,100\nb,200\n");
+    let spec = sandbox.write("spec.yaml", spec_yaml(
+        "  key: id\n  weight: w\n",
+        "  universe:\n    complete_min: 1\n    partial_min: 0.5\n    over_coverage_max: 1.005\n",
+    ));
+    let summary = format!("{pack}#summary.json");
+    let series = format!("{pack}#series.csv");
+    let base: &[&str] = &[&observed, "--spec", &spec, "--json"];
+    for (path, selector, row) in [
+        (&summary, "/metrics/whole~1loan", &[][..]),
+        (&summary, "/metrics/integer", &[][..]),
+        (&series, "total", &["--declared-row", "date=2026-11-01"][..]),
+    ] {
+        let output = sandbox.run(
+            &[
+                base,
+                &["--declared", path, "--declared-field", selector],
+                row,
+            ]
+            .concat(),
+        );
+        assert_eq!(exit(&output), 1);
+        let report = json(&output);
+        // (100 + 200)/400 = 0.75, with a gap of 100.
+        assert_eq!(report["metrics"]["universe"]["mass_coverage_ratio"], 0.75);
+        assert_eq!(report["metrics"]["universe"]["unexplained_gap"], "100");
+        assert_eq!(
+            report["inputs"]["declared_source"]["pack"]["pack_id"],
+            manifest["pack_id"]
+        );
+        assert_eq!(report["inputs"]["declared_source"]["field"], selector);
+        assert_eq!(
+            report["inputs"]["declared_source"]["row_selector"].as_str(),
+            row.last().copied()
+        );
+    }
+    let large = json(
+        &sandbox.run(
+            &[
+                base,
+                &["--declared", &summary, "--declared-field", "/metrics/large"],
+            ]
+            .concat(),
+        ),
+    );
+    assert_eq!(large["inputs"]["declared_total"], "18446744073709551616");
+    for flags in [
+        &["--declared", &summary, "--declared-field", "/metrics/frac"][..],
+        &[
+            "--declared",
+            &summary,
+            "--declared-field",
+            "/metrics/invalid",
+        ],
+        &[
+            "--declared",
+            &summary,
+            "--declared-field",
+            "/metrics/missing",
+        ],
+        &[
+            "--declared",
+            &summary,
+            "--declared-field",
+            "/metrics/whole~2loan",
+        ],
+        &["--declared", &summary, "--declared-row", "date=2026-11-01"],
+        &[
+            "--declared",
+            &series,
+            "--declared-field",
+            "total",
+            "--declared-row",
+            "date=2026-12-01",
+        ],
+        &[
+            "--declared",
+            &series,
+            "--declared-field",
+            "total",
+            "--declared-row",
+            "date=absent",
+        ],
+    ] {
+        let output = sandbox.run(&[base, flags].concat());
+        assert_eq!(exit(&output), 2);
+        assert_eq!(json(&output)["refusal"]["code"], "E_BAD_DENOMINATOR");
+    }
+    let no_source = sandbox.run(&[base, &["--declared-field", "total"]].concat());
+    assert_eq!(exit(&no_source), 2);
+    assert_eq!(json(&no_source)["refusal"]["code"], "E_BAD_SPEC");
+}
+
+#[test]
+fn verified_pack_workbook_and_literal_hash_paths() {
+    let sandbox = Sandbox::new();
+    // Shared reader's MIT fixture sample.xlsx at tabular 11c7520. Sheet "loans" has IDs 1, 2, 3.
+    let (directory, manifest) = sealed_pack(
+        &sandbox,
+        &[(
+            "nested/tape.xlsx",
+            include_bytes!("fixtures/two-sheets.xlsx"),
+        )],
+    );
+    let spec = sandbox.write(
+        "spec.yaml",
+        spec_yaml(
+            "  key: id\n",
+            "  universe:\n    complete_min: 0.95\n    partial_min: 0.5\n",
+        ),
+    );
+    let observed = sandbox.write("literal#name.csv", b"id\n1\n2\n3\n");
+    let roster = format!("loans={directory}#nested/tape.xlsx#loans");
+    let output = sandbox.run(&[
+        &observed,
+        "--spec",
+        &spec,
+        "--universe",
+        &roster,
+        "--json",
+        "--no-witness",
+    ]);
+    assert_eq!(exit(&output), 0, "{}", stdout(&output));
+    let report = json(&output);
+    assert_eq!(
+        report["metrics"]["universe"]["claimed_universe_entities"],
+        3
+    );
+    assert_eq!(
+        report["inputs"]["universes"][0]["pack"]["member"],
+        "nested/tape.xlsx"
+    );
+    assert_eq!(
+        report["inputs"]["universes"][0]["pack"]["pack_id"],
+        manifest["pack_id"]
+    );
+    assert!(report["inputs"]["observed"].get("pack").is_none());
+}
+
+#[test]
+fn bad_pack_members_and_manifests_fail_before_evaluation() {
+    let sandbox = Sandbox::new();
+    let (pack, manifest) = sealed_pack(&sandbox, &[("data.csv", b"id\na\n")]);
+    let spec = sandbox.write(
+        "spec.yaml",
+        spec_yaml(
+            "  key: id\n",
+            "  universe:\n    complete_min: 0.95\n    partial_min: 0.5\n",
+        ),
+    );
+    let run = |input: &str| {
+        let output = sandbox.run(&[input, "--spec", &spec, "--json", "--no-witness"]);
+        assert_eq!(exit(&output), 2, "{}", stdout(&output));
+        let report = json(&output);
+        assert!(report["metrics"].is_null());
+        report
+    };
+    assert_eq!(
+        run(&format!("{pack}#missing.csv"))["refusal"]["code"],
+        "E_INPUT_NOT_LOCKED"
+    );
+    assert_eq!(
+        run(&format!("{pack}#../outside.csv"))["refusal"]["code"],
+        "E_BAD_SPEC"
+    );
+    assert_eq!(
+        run(&format!("{pack}#..\\outside.csv"))["refusal"]["code"],
+        "E_BAD_SPEC"
+    );
+    assert!(
+        run(&pack)["refusal"]["detail"]["problem"]
+            .as_str()
+            .unwrap()
+            .contains("PACK_DIR#MEMBER")
+    );
+    let member = std::path::Path::new(&pack).join("data.csv");
+    std::fs::write(&member, b"id\nb\n").unwrap();
+    let address = format!("{pack}#data.csv");
+    let refusal = run(&address);
+    assert_eq!(refusal["refusal"]["code"], "E_INPUT_DRIFT");
+    assert_eq!(refusal["refusal"]["detail"]["member"], "data.csv");
+    assert_ne!(
+        refusal["refusal"]["detail"]["expected_hash"],
+        refusal["refusal"]["detail"]["actual_hash"]
+    );
+    std::fs::write(&member, b"id\na\n").unwrap();
+    let manifest_file = std::path::Path::new(&pack).join("manifest.json");
+    for (key, value) in [
+        ("note", json!("changed")),
+        ("member_count", json!(2)),
+        ("unexpected_metadata", json!("changed")),
+    ] {
+        let mut changed = manifest.clone();
+        changed[key] = value;
+        std::fs::write(&manifest_file, changed.to_string()).unwrap();
+        assert_eq!(run(&address)["refusal"]["code"], "E_INPUT_DRIFT");
+    }
+    #[cfg(unix)]
+    {
+        std::fs::write(&manifest_file, manifest.to_string()).unwrap();
+        let outside = sandbox.write("outside.csv", b"id\na\n");
+        std::fs::rename(&member, sandbox.dir.path().join("original.csv")).unwrap();
+        std::os::unix::fs::symlink(outside, &member).unwrap();
+        // Even bytes with the expected digest cannot be reached through the symlink.
+        assert_eq!(run(&address)["refusal"]["code"], "E_BAD_SPEC");
+    }
+}
+
+#[test]
+fn explicit_loose_locks_coexist_with_pack_pins_and_enforce_conflicts() {
+    use cmdrvl_core::hash::{Algorithm, hash_bytes};
+    let sandbox = Sandbox::new();
+    let observed_bytes = b"id\na\n";
+    let observed = sandbox.write("observed.csv", observed_bytes);
+    let (pack, _) = sealed_pack(&sandbox, &[("universe.csv", b"id\na\n")]);
+    let spec = sandbox.write(
+        "spec.yaml",
+        spec_yaml(
+            "  key: id\n",
+            "  universe:\n    complete_min: 0.95\n    partial_min: 0.5\n",
+        ),
+    );
+    let roster = format!("claimed={pack}#universe.csv");
+    let hash = hash_bytes(Algorithm::Sha256, observed_bytes);
+    let lock = |members: Value| {
+        sandbox.write(
+            "evidence.lock.json",
+            json!({"version":"lock.v0","members":members}).to_string(),
+        )
+    };
+    let pinned = lock(json!([{"path":"observed.csv","bytes_hash":hash}]));
+    let run = |lock: &str| {
+        let output = sandbox.run(&[
+            &observed,
+            "--spec",
+            &spec,
+            "--universe",
+            &roster,
+            "--lock",
+            lock,
+            "--json",
+            "--no-witness",
+        ]);
+        (exit(&output), json(&output))
+    };
+    let (code, report) = run(&pinned);
+    assert_eq!(code, 0);
+    assert!(report["inputs"]["universes"][0].get("pack").is_some());
+    assert_eq!(report["inputs"]["locks"].as_array().unwrap().len(), 1);
+    let unrelated = lock(json!([{"path":"unrelated.csv","bytes_hash":hash}]));
+    assert_eq!(run(&unrelated).1["refusal"]["code"], "E_INPUT_NOT_LOCKED");
+    let wrong_hash = hash_bytes(Algorithm::Sha256, b"id\nb\n");
+    let conflicting = lock(json!([
+        {"path":"observed.csv","bytes_hash":hash},
+        {"path":"universe.csv","bytes_hash":hash},
+        {"path":"universe.csv","bytes_hash":wrong_hash},
+    ]));
+    assert_eq!(run(&conflicting).1["refusal"]["code"], "E_INPUT_DRIFT");
+    let manifest = format!("{pack}/manifest.json");
+    let refusal = run(&manifest).1;
+    assert_eq!(refusal["refusal"]["code"], "E_IO");
+    assert!(
+        refusal["refusal"]["detail"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("PACK_DIR#MEMBER")
+    );
+}
+
 const UNIVERSE: &str = "  universe:\n    complete_min: 0.98\n    partial_min: 0.70\n    over_coverage_max: 1.005\n    universe_agreement_min: 0.95\n";
 
 // ── The worked examples ─────────────────────────────────────────────────

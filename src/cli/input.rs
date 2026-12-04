@@ -6,13 +6,15 @@ use std::path::{Path, PathBuf};
 use cmdrvl_core::exact_decimal::ExactDecimal;
 use cmdrvl_core::hash::{Algorithm, hash_bytes};
 use cmdrvl_core::lockfile::{self, LockV0, MemberVerdict};
-use cmdrvl_tabular::{CsvOptions, OpenOptions, RefusalCode as ReaderCode, SheetSel};
+use cmdrvl_tabular::{CsvOptions, OpenOptions, SheetSel};
 use serde_json::{Value, json};
 
-use crate::decimal::{NumberError, parse_number};
 use crate::engine::Table;
+use crate::memory::{bad_denominator, parse_declared_total};
 use crate::refusal::{Refusal, RefusalCode, refuse};
 use crate::report::LockInfo;
+
+use super::pack_input::{self, PackPin};
 
 /// A file that was read: where it is and what its bytes hash to.
 #[derive(Debug, Clone)]
@@ -22,6 +24,19 @@ pub struct Loaded {
     pub sha256: String,
     pub blake3: String,
     pub bytes: u64,
+    pub pack: Option<PackPin>,
+}
+
+impl Loaded {
+    pub fn from_bytes(source: &Path, bytes: &[u8]) -> Self {
+        Self {
+            source: source.to_string_lossy().into_owned(),
+            sha256: hash_bytes(Algorithm::Sha256, bytes),
+            blake3: hash_bytes(Algorithm::Blake3, bytes),
+            bytes: bytes.len() as u64,
+            pack: None,
+        }
+    }
 }
 
 /// Split `FILE.xlsx#Sheet` into the file and the sheet. A path that exists
@@ -36,15 +51,6 @@ fn split_sheet(path: &Path) -> (PathBuf, Option<String>) {
             (PathBuf::from(file), Some(sheet.to_owned()))
         }
         _ => (path.to_path_buf(), None),
-    }
-}
-
-/// The delimiter of an `E_DIALECT` refusal that names exactly one candidate
-/// (`"0x2c"`), which is how the reader reports a one-column file.
-fn lone_candidate(refusal: &cmdrvl_tabular::Refusal) -> Option<u8> {
-    match refusal.context.get("candidates")?.as_array()?.as_slice() {
-        [only] => u8::from_str_radix(only.as_str()?.strip_prefix("0x")?, 16).ok(),
-        _ => None,
     }
 }
 
@@ -74,7 +80,7 @@ pub fn parse_delimiter(raw: &str) -> Result<u8, String> {
     Ok(byte)
 }
 
-fn io(input: &str, path: &Path, error: &std::io::Error) -> Refusal {
+pub(super) fn io(input: &str, path: &Path, error: &std::io::Error) -> Refusal {
     refuse(
         RefusalCode::Io,
         json!({ "input": input, "path": path.to_string_lossy(), "error": error.to_string() }),
@@ -84,39 +90,50 @@ fn io(input: &str, path: &Path, error: &std::io::Error) -> Refusal {
 /// Read `path` as raw bytes, check it against the locks, then read it as a
 /// table. `input` names the role in refusals: `observed`, `universe:NAME`.
 pub fn load_table(input: &str, path: &Path, locks: &Locks) -> Result<(Loaded, Table), Refusal> {
-    let (file, sheet) = split_sheet(path);
-    let bytes = std::fs::read(&file).map_err(|error| io(input, &file, &error))?;
-    locks.verify(input, &file, &bytes)?;
-    let loaded = Loaded {
-        source: path.to_string_lossy().into_owned(),
-        sha256: hash_bytes(Algorithm::Sha256, &bytes),
-        blake3: hash_bytes(Algorithm::Blake3, &bytes),
-        bytes: bytes.len() as u64,
-    };
-    drop(bytes);
+    let bound = BoundFile::read(input, path, locks)?;
+    let table = bound.table(input, locks.delimiter)?;
+    Ok((bound.loaded, table))
+}
 
-    let reader_refusal = |refusal: cmdrvl_tabular::Refusal| {
-        let code = match refusal.code {
-            ReaderCode::EIo => RefusalCode::Io,
-            ReaderCode::EEmpty => RefusalCode::EmptyInput,
-            _ => RefusalCode::UnreadableTable,
-        };
-        refuse(
-            code,
-            json!({
-                "input": input,
-                "path": file.to_string_lossy(),
-                "reader_code": refusal.code.as_str(),
-                "reader_detail": refusal.detail,
-                "reader_context": refusal.context,
-            }),
-        )
-    };
-    let open = |delimiter: Option<u8>| {
-        cmdrvl_tabular::open(
-            &file,
-            &OpenOptions {
-                sheet: sheet.as_deref().map(SheetSel::parse),
+struct BoundFile {
+    path: PathBuf,
+    sheet: Option<String>,
+    bytes: Vec<u8>,
+    loaded: Loaded,
+}
+
+impl BoundFile {
+    fn read(input: &str, path: &Path, locks: &Locks) -> Result<Self, Refusal> {
+        if let Some(pack) = pack_input::resolve(input, path)? {
+            locks.verify_pack(input, path, &pack)?;
+            let mut loaded = Loaded::from_bytes(path, &pack.bytes);
+            loaded.pack = Some(pack.pin);
+            return Ok(Self {
+                path: pack.path,
+                sheet: pack.sheet,
+                bytes: pack.bytes,
+                loaded,
+            });
+        }
+        let (file, sheet) = split_sheet(path);
+        let bytes = std::fs::read(&file).map_err(|error| io(input, &file, &error))?;
+        locks.verify(input, &file, &bytes)?;
+        let loaded = Loaded::from_bytes(path, &bytes);
+        Ok(Self {
+            path: file,
+            sheet,
+            bytes,
+            loaded,
+        })
+    }
+
+    fn table(&self, input: &str, delimiter: Option<u8>) -> Result<Table, Refusal> {
+        crate::table::read_bytes(
+            input,
+            &self.path.to_string_lossy(),
+            &self.bytes,
+            OpenOptions {
+                sheet: self.sheet.as_deref().map(SheetSel::parse),
                 csv: CsvOptions {
                     delimiter,
                     ..CsvOptions::default()
@@ -124,119 +141,127 @@ pub fn load_table(input: &str, path: &Path, locks: &Locks) -> Result<(Loaded, Ta
                 ..OpenOptions::default()
             },
         )
-    };
-    let mut opened = match open(locks.delimiter) {
-        // The reader will not name a delimiter for a file that no delimiter
-        // splits into more than one column. That is a one-column table, the
-        // usual shape of a roster, and reading it as one column is not a
-        // guess. Two delimiters that both fit is ambiguous, and stays refused.
-        Err(refusal) if refusal.code == ReaderCode::EDialect => match lone_candidate(&refusal) {
-            Some(delimiter) => open(Some(delimiter)).map_err(reader_refusal)?,
-            None => return Err(reader_refusal(refusal)),
-        },
-        other => other.map_err(reader_refusal)?,
-    };
-    let headers = opened.headers().to_vec();
-    let mut rows = Vec::new();
-    for row in opened.rows() {
-        let row = row.map_err(reader_refusal)?;
-        rows.push(
-            row.cells
-                .into_iter()
-                .map(|cell| match cell {
-                    cmdrvl_tabular::Cell::Null => None,
-                    cmdrvl_tabular::Cell::Text(bytes) => Some(bytes),
-                })
-                .collect(),
-        );
-    }
-    if rows.is_empty() {
-        return Err(refuse(
-            RefusalCode::EmptyInput,
-            json!({ "input": input, "path": file.to_string_lossy() }),
-        ));
-    }
-    Ok((loaded, Table { headers, rows }))
-}
-
-fn bad_denominator(problem: &str, seen: Value) -> Refusal {
-    refuse(
-        RefusalCode::BadDenominator,
-        json!({ "problem": problem, "seen": seen }),
-    )
-}
-
-/// A declared total must be a positive, finite, plain decimal.
-pub fn parse_declared_total(text: &str) -> Result<ExactDecimal, Refusal> {
-    match parse_number(text.as_bytes()) {
-        Ok(value) if !value.is_negative() && !value.is_zero() => Ok(value),
-        Ok(_) => Err(bad_denominator(
-            "the declared total must be above zero",
-            json!(text),
-        )),
-        Err(NumberError::NonFinite) => Err(refuse(
-            RefusalCode::NonFiniteValue,
-            json!({ "input": "declared_total", "seen": text }),
-        )),
-        Err(NumberError::NotANumber) => Err(bad_denominator(
-            "the declared total is not a plain decimal number",
-            json!(text),
-        )),
     }
 }
 
-/// Read the declared total from a file: a JSON object with a
-/// `declared_total` member, or a table with a `declared_total` column and
-/// exactly one row.
-pub fn load_declared(path: &Path, locks: &Locks) -> Result<(Loaded, ExactDecimal), Refusal> {
+/// Read an explicit field or the default `declared_total` from verified bytes.
+pub fn load_declared(
+    path: &Path,
+    locks: &Locks,
+    field: Option<&str>,
+    selector: Option<&str>,
+) -> Result<(Loaded, ExactDecimal), Refusal> {
     const INPUT: &str = "declared";
-    let bytes = std::fs::read(path).map_err(|error| io(INPUT, path, &error))?;
-    let is_json = bytes.trim_ascii_start().first() == Some(&b'{');
+    let bound = BoundFile::read(INPUT, path, locks)?;
+    let bytes = bound
+        .bytes
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(&bound.bytes);
+    let extension = bound.path.extension();
+    let is_json = extension.is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        || (bytes.trim_ascii_start().first() == Some(&b'{')
+            && !extension.is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl")));
+    let field = field.unwrap_or("declared_total");
     if !is_json {
-        let (loaded, table) = load_table(INPUT, path, locks)?;
-        let columns: Vec<usize> = (0..table.headers.len())
-            .filter(|&index| table.headers[index] == b"declared_total")
-            .collect();
-        let (&[column], [row]) = (columns.as_slice(), table.rows.as_slice()) else {
+        let table = bound.table(INPUT, locks.delimiter)?;
+        let column = declared_column(&table, field)?;
+        let row = if let Some(selector) = selector {
+            let Some((name, value)) = selector
+                .split_once('=')
+                .filter(|(name, _)| !name.is_empty())
+            else {
+                return Err(bad_denominator(
+                    "expected --declared-row COL=VALUE",
+                    json!(selector),
+                ));
+            };
+            let match_column = declared_column(&table, name)?;
+            let mut matches = table
+                .rows
+                .iter()
+                .filter(|row| row[match_column].as_deref() == Some(value.as_bytes()));
+            match (matches.next(), matches.next()) {
+                (Some(row), None) => row,
+                _ => {
+                    return Err(bad_denominator(
+                        "--declared-row must match exactly one row",
+                        json!(selector),
+                    ));
+                }
+            }
+        } else if let [row] = table.rows.as_slice() {
+            row
+        } else {
             return Err(bad_denominator(
-                "expected one `declared_total` column and exactly one row",
-                json!({ "declared_total_columns": columns.len(), "rows": table.rows.len() }),
+                "expected exactly one row or an explicit --declared-row",
+                json!({ "field": field, "rows": table.rows.len() }),
             ));
         };
         let cell = row[column].as_deref().unwrap_or_default();
         let total = parse_declared_total(&String::from_utf8_lossy(cell))?;
-        return Ok((loaded, total));
+        return Ok((bound.loaded, total));
     }
 
-    locks.verify(INPUT, path, &bytes)?;
-    let document: Value = serde_json::from_slice(&bytes)
+    if selector.is_some() {
+        return Err(bad_denominator(
+            "--declared-row requires a table",
+            json!(selector),
+        ));
+    }
+    let document: Value = serde_json::from_slice(bytes)
         .map_err(|error| bad_denominator("the file is not valid JSON", json!(error.to_string())))?;
-    let total = match &document["declared_total"] {
-        Value::String(text) => parse_declared_total(text)?,
-        // A whole number survives JSON parsing exactly; a fraction may not.
-        Value::Number(number) if number.is_u64() || number.is_i64() => {
-            parse_declared_total(&number.to_string())?
+    let value = if field.starts_with('/') {
+        if field
+            .split('~')
+            .skip(1)
+            .any(|escape| !escape.starts_with(['0', '1']))
+        {
+            return Err(bad_denominator("invalid JSON Pointer escape", json!(field)));
         }
+        document.pointer(field)
+    } else {
+        document.get(field)
+    };
+    let total = match value.unwrap_or(&Value::Null) {
+        Value::String(text) => parse_declared_total(text)?,
+        // Writers may round a JSON fraction before we ever see its text.
         Value::Number(number) => {
-            return Err(bad_denominator(
-                "write a fractional declared_total as a JSON string so it is read exactly",
-                json!(number),
-            ));
+            let text = number.as_str();
+            if !text
+                .trim_start_matches('-')
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+            {
+                return Err(bad_denominator(
+                    "write a fractional declared_total as a JSON string so it is read exactly",
+                    json!(number),
+                ));
+            }
+            parse_declared_total(text)?
         }
         other => {
             return Err(bad_denominator(
-                "the file has no `declared_total` string or number",
-                other.clone(),
+                "the requested field has no decimal string or JSON integer",
+                json!({ "field": field, "value": other }),
             ));
         }
     };
-    let loaded = Loaded {
-        source: path.to_string_lossy().into_owned(),
-        sha256: hash_bytes(Algorithm::Sha256, &bytes),
-        blake3: hash_bytes(Algorithm::Blake3, &bytes),
-        bytes: bytes.len() as u64,
-    };
-    Ok((loaded, total))
+    Ok((bound.loaded, total))
+}
+
+fn declared_column(table: &Table, name: &str) -> Result<usize, Refusal> {
+    let mut matches = table
+        .headers
+        .iter()
+        .enumerate()
+        .filter_map(|(index, header)| (header == name.as_bytes()).then_some(index));
+    match (matches.next(), matches.next()) {
+        (Some(index), None) => Ok(index),
+        _ => Err(bad_denominator(
+            "expected exactly one column with the requested name",
+            json!({ "field": name }),
+        )),
+    }
 }
 
 /// The lockfiles named with `--lock`, parsed once.
@@ -258,8 +283,14 @@ impl Locks {
             if locks.iter().any(|(seen, _)| *seen == label) {
                 continue;
             }
+            if path.is_dir() && path.join("manifest.json").is_file() {
+                return Err(pack_lock(&label));
+            }
             let text =
                 std::fs::read_to_string(path).map_err(|error| io("lockfile", path, &error))?;
+            if serde_json::from_str::<Value>(&text).is_ok_and(|doc| doc["version"] == "pack.v0") {
+                return Err(pack_lock(&label));
+            }
             let lock = lockfile::parse(&text).map_err(|refusal| {
                 refuse(
                     RefusalCode::Io,
@@ -317,6 +348,46 @@ impl Locks {
         }
     }
 
+    /// A Pack member already carries a pin. Apply every explicit lock pin for
+    /// that address or member path, without borrowing a loosely matched basename.
+    fn verify_pack(
+        &self,
+        input: &str,
+        address: &Path,
+        pack: &pack_input::PackFile,
+    ) -> Result<(), Refusal> {
+        let address = clean_lock_path(&address.to_string_lossy());
+        let physical = clean_lock_path(&pack.path.to_string_lossy());
+        let member_path = &pack.pin.reference.member;
+        for (label, lock) in &self.locks {
+            for member in &lock.members {
+                let key = clean_lock_path(&member.path);
+                if key != address && key != physical && key != *member_path {
+                    continue;
+                }
+                let algorithm = Algorithm::of(&member.bytes_hash).ok_or_else(|| {
+                    refuse(
+                        RefusalCode::Io,
+                        json!({"input": "lockfile", "path": label, "member": member.path,
+                        "error": "lock member uses an unrecognized hash algorithm"}),
+                    )
+                })?;
+                let actual = hash_bytes(algorithm, &pack.bytes);
+                if member.bytes_hash != actual {
+                    return Err(refuse(
+                        RefusalCode::InputDrift,
+                        json!({
+                            "input": input, "path": address, "lockfile": label, "member": member.path,
+                            "pack_id": pack.pin.reference.pack_id,
+                            "expected_hash": member.bytes_hash, "actual_hash": actual,
+                        }),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn info(&self) -> Vec<LockInfo> {
         self.locks
             .iter()
@@ -326,4 +397,18 @@ impl Locks {
             })
             .collect()
     }
+}
+
+fn clean_lock_path(path: &str) -> String {
+    path.replace('\\', "/").trim_start_matches("./").to_owned()
+}
+
+fn pack_lock(label: &str) -> Refusal {
+    refuse(
+        RefusalCode::Io,
+        json!({
+            "input": "lockfile", "path": label,
+            "error": "this is a pack.v0 manifest; bind members directly as PACK_DIR#MEMBER",
+        }),
+    )
 }

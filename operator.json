@@ -1,7 +1,7 @@
 {
   "schema_version": "operator.v1",
   "name": "coverage",
-  "tool_version": "0.1.0",
+  "tool_version": "0.2.0",
   "contract_version": "1.0.0",
   "description": "Deterministic population coverage and statistical adequacy: reports how much of a claimed population the observed records represent (k/N, observed mass over declared mass), field completeness, and whether the sample is large, independent and spread enough, as bands that assess routes on.",
   "repository": "https://github.com/cmdrvl/coverage",
@@ -30,7 +30,7 @@
       "type": "file_path",
       "required": true,
       "position": 0,
-      "description": "Observed dataset, one row per entity (CSV, TSV, JSONL, Parquet, or XLSX as FILE.xlsx#Sheet)"
+      "description": "Observed dataset, one row per entity. Use a file or PACK_DIR#MEMBER and append #Sheet to workbooks."
     }
   ],
   "options": [
@@ -64,13 +64,14 @@
       "flag": "--universe",
       "type": "string",
       "repeatable": true,
-      "description": "A claimed universe roster as NAME=PATH. Repeat to bind several; they are compared with each other."
+      "description": "A claimed universe roster as NAME=PATH or NAME=PACK_DIR#MEMBER. Repeat to compare several rosters."
     },
     {
       "name": "universe_key",
       "flag": "--universe-key",
       "type": "string",
-      "description": "Key column(s) in the universe files, comma-separated. Default: the observed key."
+      "repeatable": true,
+      "description": "Key column(s) as COL[,COL...] fallback or NAME=COL[,COL...] for a named roster. Default: the observed key."
     },
     {
       "name": "declared_total",
@@ -82,7 +83,19 @@
       "name": "declared",
       "flag": "--declared",
       "type": "file_path",
-      "description": "File carrying the declared total: JSON {\"declared_total\": \"...\"} or a one-row table with a declared_total column"
+      "description": "File or PACK_DIR#MEMBER carrying the declared total. Default field: declared_total."
+    },
+    {
+      "name": "declared_field",
+      "flag": "--declared-field",
+      "type": "string",
+      "description": "Declared total field. Use a JSON key, JSON Pointer, or table column. Requires --declared."
+    },
+    {
+      "name": "declared_row",
+      "flag": "--declared-row",
+      "type": "string",
+      "description": "Select one declared table row by exact normalized cell text, as COL=VALUE. Requires --declared."
     },
     {
       "name": "origin_col",
@@ -108,7 +121,7 @@
       "flag": "--lock",
       "type": "file_path",
       "repeatable": true,
-      "description": "Verify the observed, universe and declared files against a lock.v0 lockfile before evaluating"
+      "description": "Verify loose files against lock.v0 and enforce any explicit pins for bound Pack members."
     },
     {
       "name": "delimiter",
@@ -296,8 +309,8 @@
       "action": "retry_with_flag",
       "flag": "--declared-total"
     },
-    { "code": "E_INPUT_DRIFT", "message": "A bound file's bytes differ from the hash in the lockfile", "action": "escalate" },
-    { "code": "E_INPUT_NOT_LOCKED", "message": "--lock was supplied but a bound file is not in any lockfile", "action": "escalate" }
+    { "code": "E_INPUT_DRIFT", "message": "A Pack manifest, Pack member, or loose file fails its pin check", "action": "escalate" },
+    { "code": "E_INPUT_NOT_LOCKED", "message": "A requested Pack member is missing from its manifest, or a loose file is missing from the supplied locks", "action": "escalate" }
   ],
   "env_vars": [
     {

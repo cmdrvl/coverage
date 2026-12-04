@@ -46,7 +46,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Run tests
-        run: cargo test
+        run: cargo test --locked
+
+  wasm:
+    name: Filesystem-free WASM library
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Check the portable library
+        run: cargo check --locked --lib --target wasm32-unknown-unknown --no-default-features
 
   build:
     name: Build (${{ matrix.os }})
@@ -75,7 +87,7 @@ jobs:
   ci-success:
     name: CI Success
     runs-on: ubuntu-latest
-    needs: [fmt, clippy, test, build]
+    needs: [fmt, clippy, test, wasm, build]
     if: always()
     steps:
       - name: Check all jobs succeeded
@@ -90,6 +102,10 @@ jobs:
           fi
           if [[ "${{ needs.test.result }}" != "success" ]]; then
             echo "Test job failed"
+            exit 1
+          fi
+          if [[ "${{ needs.wasm.result }}" != "success" ]]; then
+            echo "Portable WASM check failed"
             exit 1
           fi
           if [[ "${{ needs.build.result }}" != "success" && "${{ needs.build.result }}" != "skipped" ]]; then

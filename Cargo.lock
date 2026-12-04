@@ -10,6 +10,7 @@ checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
  "const-random",
+ "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -107,6 +108,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arrayref"
+version = "0.3.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76a2e8124351fda1ef8aaaa3bbd7ebbcb486bbcd4225aca0aa0d84bb2db8fecb"
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -170,15 +177,15 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "blake3"
-version = "1.8.9"
+version = "1.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+checksum = "3888aaa89e4b2a40fca9848e400f6a658a5a3978de7be858e209cafa8be9a4a0"
 dependencies = [
+ "arrayref",
  "arrayvec",
  "cc",
  "cfg-if",
- "constant_time_eq",
- "cpufeatures 0.3.1",
+ "constant_time_eq 0.3.1",
 ]
 
 [[package]]
@@ -371,6 +378,18 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 [[package]]
 name = "cmdrvl-core"
 version = "0.1.0"
+source = "git+https://github.com/cmdrvl/core?rev=b586ad3#b586ad301501142a663c9905ea243ba268047125"
+dependencies = [
+ "blake3",
+ "hmac",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "cmdrvl-core"
+version = "0.1.0"
 source = "git+https://github.com/cmdrvl/core?rev=b586ad301501142a663c9905ea243ba268047125#b586ad301501142a663c9905ea243ba268047125"
 dependencies = [
  "blake3",
@@ -383,9 +402,11 @@ dependencies = [
 [[package]]
 name = "cmdrvl-tabular"
 version = "0.0.1"
-source = "git+https://github.com/cmdrvl/tabular?rev=f461f34#f461f34d221cbce098857706afe51adbee0872f4"
+source = "git+https://github.com/cmdrvl/tabular?rev=11c752056b71c7aadce249cf5e449f78f03f38d4#11c752056b71c7aadce249cf5e449f78f03f38d4"
 dependencies = [
+ "bytes",
  "calamine",
+ "cmdrvl-core 0.1.0 (git+https://github.com/cmdrvl/core?rev=b586ad3)",
  "csv",
  "parquet",
  "serde",
@@ -429,6 +450,12 @@ dependencies = [
 
 [[package]]
 name = "constant_time_eq"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c74b8349d32d297c9134b8c88677813a227df8f779daa29bfc29c183fe3dca6"
+
+[[package]]
+name = "constant_time_eq"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
@@ -450,13 +477,14 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "coverage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
- "cmdrvl-core",
+ "cmdrvl-core 0.1.0 (git+https://github.com/cmdrvl/core?rev=b586ad301501142a663c9905ea243ba268047125)",
  "cmdrvl-tabular",
  "jsonschema",
  "num-bigint 0.4.8",
+ "pack",
  "proptest",
  "serde",
  "serde_json",
@@ -761,6 +789,12 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
+name = "hex"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hmac"
@@ -1070,6 +1104,19 @@ name = "outref"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
+
+[[package]]
+name = "pack"
+version = "0.9.0"
+source = "git+https://github.com/cmdrvl/pack?rev=acc9de5abb973ede1eee9371443fa66897c0fb17#acc9de5abb973ede1eee9371443fa66897c0fb17"
+dependencies = [
+ "blake3",
+ "cmdrvl-core 0.1.0 (git+https://github.com/cmdrvl/core?rev=b586ad301501142a663c9905ea243ba268047125)",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
 
 [[package]]
 name = "parking_lot"
@@ -1539,7 +1586,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys",
@@ -1845,7 +1892,7 @@ version = "9.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
 dependencies = [
- "constant_time_eq",
+ "constant_time_eq 0.6.2",
  "crc32fast",
  "flate2",
  "getrandom 0.4.3",

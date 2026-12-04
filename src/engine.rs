@@ -422,6 +422,13 @@ fn severity(band: UniverseBand) -> u8 {
 }
 
 pub fn evaluate(request: &Request<'_>) -> Result<Evaluation, Refusal> {
+    evaluate_with_universe_keys(request, &BTreeMap::new())
+}
+
+pub(crate) fn evaluate_with_universe_keys(
+    request: &Request<'_>,
+    universe_keys: &BTreeMap<String, Vec<String>>,
+) -> Result<Evaluation, Refusal> {
     let Request {
         spec,
         columns,
@@ -511,7 +518,18 @@ pub fn evaluate(request: &Request<'_>) -> Result<Evaluation, Refusal> {
     }
     let rosters = universes
         .iter()
-        .map(|universe| read_universe(universe, universe_key, columns.stratify_by.as_deref()))
+        .map(|universe| {
+            let key = universe_keys
+                .get(&universe.name)
+                .map_or(universe_key, Vec::as_slice);
+            if key.len() != columns.key.len() {
+                return Err(bad_spec(&format!(
+                    "universe `{}` has a different number of key columns from the observed key",
+                    universe.name
+                )));
+            }
+            read_universe(universe, key, columns.stratify_by.as_deref())
+        })
         .collect::<Result<Vec<_>, _>>()?;
 
     let zero = ExactDecimal::parse("0").expect("0 is a decimal");

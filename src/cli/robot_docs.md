@@ -42,6 +42,13 @@ Denominators (bind every one you have):
 - Mass: `--declared-total 450000000` or `--declared FILE`. Gives observed weight over the declared total, the unexplained gap, and OVER_COVERAGE when the observed weights exceed it (a sign of double counting).
 - Neither: `universe_band` is UNKNOWN_UNIVERSE and the outcome is INADEQUATE unless the spec sets `allow_unknown_universe: true`. coverage never assumes 100%.
 
+Consuming Pack inputs
+
+- Bind a verified member as `PACK_DIR#MEMBER` for the observed dataset, a roster, or the declared total. Append `#Sheet` to a workbook member to select its sheet.
+- For different roster headers, repeat `--universe-key NAME=COL[,COL...]`. A bare column list sets the fallback and defaults to the observed key.
+- Select a declared total with `--declared-field FIELD`. Use a JSON key, JSON Pointer, or table column. Use `--declared-row COL=VALUE` to select a unique table row.
+- Reports and witness entries identify the Pack and member. Use `pack verify` for whole-Pack and signature verification.
+
 Reading the report (coverage.report.v0, one JSON object on one line):
 - `outcome`: ADEQUATE, PARTIAL, INADEQUATE or REFUSAL.
 - `policy_signals`: six bands. These are what assess matches on.
@@ -65,12 +72,13 @@ Refusals (`outcome: REFUSAL`, exit 2, `refusal.code`):
 - E_BAD_SPEC: the spec is malformed, or lacks what the bound inputs need (`refusal.detail.problem` says what).
 - E_MISSING_COLUMN, E_DUPLICATE_KEY, E_BAD_CELL, E_NEGATIVE_WEIGHT, E_ZERO_TOTAL_WEIGHT, E_NON_FINITE_VALUE: the data cannot be counted honestly as given. coverage does not impute or skip rows.
 - E_AMBIGUOUS_DENOMINATOR, E_BAD_DENOMINATOR: the declared total.
-- E_INPUT_DRIFT, E_INPUT_NOT_LOCKED: --lock was given and a bound file is changed or not pinned.
+- E_INPUT_DRIFT: a Pack manifest or member fails its hash check, or a lock pin disagrees with the bytes.
+- E_INPUT_NOT_LOCKED: a Pack member is not listed in its manifest, or a loose file has no matching pin in the supplied locks.
 `refusal.detail.hint` says what to do next.
 
 Composition:
 - canon -> coverage: canonical ids in the key column, canon's status in --canon-status-col.
-- lock -> coverage: `--lock evidence.lock.json` pins the observed, universe and declared files.
+- lock -> coverage: `--lock evidence.lock.json` requires pins for loose files and checks explicitly pinned Pack members.
 - coverage -> assess: `assess verify.report.json coverage.report.json --policy p.yaml`. Match on `coverage: { signals: { sample_adequacy_band: INSUFFICIENT } }`.
 - Evaluation runs append one record to the witness ledger unless --no-witness.
 

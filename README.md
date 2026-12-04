@@ -194,13 +194,15 @@ coverage <OBSERVED> --spec <SPEC> [OPTIONS]
 | `--value <COL>` | The column the claim is about. |
 | `--weight <COL>` | Weight or balance column, for mass coverage and `n_eff`. |
 | `--universe <NAME=PATH>` | A roster. Repeatable. |
-| `--universe-key <COL[,COL...]>` | Key column(s) in the rosters. Default: the observed key names. |
+| `--universe-key <[NAME=]COL[,COL...]>` | One fallback key list or a key list for a named roster. Repeat for several rosters. Default: the observed key names. |
 | `--declared-total <DECIMAL>` | Declared aggregate total. |
-| `--declared <PATH>` | The declared total from a file: JSON `{"declared_total": "..."}` or a one-row table with a `declared_total` column. |
+| `--declared <PATH>` | File or Pack member carrying the declared total. Defaults to the `declared_total` field in a JSON object or single-row table. |
+| `--declared-field <FIELD>` | JSON key, JSON Pointer, or table column for the declared total. |
+| `--declared-row <COL=VALUE>` | Select exactly one row in a declared table by its cell value. |
 | `--origin-col <COL>` | Origin source ids, for `n_indep`. A JSON array of strings, or ids separated by `\|` or `;`. |
 | `--canon-status-col <COL>` | `resolved`, `unresolved` or `ambiguous`. |
 | `--stratify-by <COL>` | Stratum column. |
-| `--lock <LOCKFILE>` | Check every bound file against a `lock.v0` lockfile. Repeatable. |
+| `--lock <LOCKFILE>` | Require a `lock.v0` pin for each loose file and enforce any matching Pack member pins. Repeatable. |
 | `--delimiter <DELIM>` | Force a CSV delimiter: `comma`, `tab`, `semicolon`, `pipe`, `caret`, `0xNN` or one character. |
 | `--json` | One JSON object on one line. |
 | `--out <PATH>` | Write the report to a file instead of stdout. |
@@ -209,6 +211,23 @@ coverage <OBSERVED> --spec <SPEC> [OPTIONS]
 | `--describe`, `--schema`, `--input-schema`, `--version` | Print the operator contract, the report schema, the spec-file schema, the version. |
 
 Subcommands, all read-only: `capabilities --json`, `robot-docs guide`, `doctor [health|triage|capabilities|robot-docs] [--json]`, `witness <query|last|count>`.
+
+### Verified Pack inputs
+
+Use a quoted `PACK_DIR#MEMBER` for the observed table, any roster, or the declared total. For an Excel sheet, use `PACK_DIR#file.xlsx#Sheet`.
+
+```bash
+coverage 'observations#deals.csv' --spec coverage.yaml \
+  --universe 'sec=reference#filings.csv' --universe-key sec=accession \
+  --declared 'reference#summary.json' --declared-field '/metrics/total_balance' \
+  --json
+```
+
+Coverage recomputes the manifest's Pack ID and checks the selected member's bytes before parsing. The report records the Pack ID, member path, and content hash. Run `pack verify` for whole-Pack verification and any signature policy you rely on.
+
+### In-memory evaluation
+
+Rust callers can use `coverage::evaluate_csv_bytes` with named byte slices for the YAML spec, observed CSV, and optional roster CSVs. It returns the same `coverage.report.v0` format, including typed refusals. Disable default features to build the library without the CLI, including for `wasm32-unknown-unknown`.
 
 ## Agent / CI Integration
 

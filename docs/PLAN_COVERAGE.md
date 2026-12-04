@@ -531,6 +531,8 @@ Not implemented:
 
 **Plural universes.** `metrics.rosters[]` has every roster's figures and its own band. `metrics.universe` shows the governing roster: the one with the lowest confirmed coverage, the first bound on a tie. `metrics.universe_agreement[]` has each pair; the headline Jaccard is the lowest, and that is what `universe_agreement_min` is compared to.
 
+**Roster keys.** `--universe-key NAME=COL[,COL...]` sets the named roster's ordered key columns. One bare list sets the fallback, which defaults to the observed key columns. Every list must have the same arity as the observed key. The report stores the fallback in `inputs.columns.universe_key` and includes `inputs.universes[].key_columns` when a roster uses different columns.
+
 **Unresolved identities.** A row whose canon status is `unresolved` or `ambiguous` is never matched to a roster, even if its key appears there, and its key may be null. It still counts in `n` and in mass. The interval is `[matched / N, min(1, (matched + u) / N)]` with `u` the number of such rows. Bands use the lower bound. Statuses are exactly `resolved`, `unresolved`, `ambiguous`.
 
 **Independence.** Two entities are linked if they share any origin id; `n_indep` is the number of connected components among value-bearing entities. Entities with no origin are all placed in one shared component: unknown ancestry is not evidence of independence. The origin cell is a JSON array of strings, or ids separated by `|` or `;`.
@@ -547,11 +549,17 @@ Not implemented:
 
 **Numbers.** Weights, values and the declared total follow the JSON number grammar: digits, an optional fraction and exponent, an optional leading `-`. No `+`, thousands separators, currency signs or surrounding spaces. A null weight refuses. `--declared` JSON must carry the total as a string or an integer; a fractional JSON number is refused because its exact decimal text is not preserved by every writer.
 
+**Declared sources.** By default a JSON object or single-row table supplies `declared_total`. `--declared-field` selects a JSON key, RFC 6901 JSON Pointer, or table column. `--declared-row COL=VALUE` requires one exact match against normalized table cells. The report includes any explicit field and row selector under `inputs.declared_source`. The same rules apply to loose files and verified members.
+
 **Ratios** are computed exactly and printed as numbers rounded half-up to 6 places. Bands are decided before rounding.
 
 **Hashes.** Input and spec hashes in the report are `sha256:` (as in Part I). Witness record hashes are `blake3:`, as in the other tools.
 
-**Locks.** `--lock` covers the observed file, every roster and the `--declared` file. Each must be a member of at least one given lock with matching bytes. The spec is identified by its hash in the report and is not required to be locked.
+**Pack binding.** `PACK_DIR#MEMBER` binds a member listed in an extracted `pack.v0` manifest. Append `#Sheet` for a workbook sheet. A literal existing file path has precedence over selector syntax. Coverage checks the canonical Pack ID and member hash, then evaluates those same bytes. It reports `pack: { pack_id, member }` for each Pack input and includes the manifest and member digests in the witness ledger. Whole-Pack closure and signature verification are performed with `pack verify`.
+
+**Locks.** When `--lock` is supplied, every loose data file must be pinned by at least one lock. Pack members carry their own pin. If a lock explicitly names the same Pack address, physical path, or exact manifest member path, every matching lock pin must agree with the bytes. The spec has its own report hash.
+
+**Portable API.** The default Cargo features build the CLI. `--no-default-features` builds the library for native Rust and `wasm32-unknown-unknown`. `evaluate_csv_bytes` checks the spec and parses named CSV byte slices with the same reader and exact evaluator as the CLI. Use identical source labels and options to obtain identical JSON for equivalent CSV inputs.
 
 **One-column tables.** The shared reader does not name a delimiter for a file that no delimiter splits into two columns. coverage reads such a file as a single column, since a roster is often exactly that. A file that two delimiters split equally well is still refused; `--delimiter` settles it.
 
