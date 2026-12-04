@@ -289,4 +289,6 @@ MIT. See [LICENSE](./LICENSE).
 - **`decoding`** ([demo](https://cmdrvl.com/tools/decoding/) · [GitHub](https://github.com/cmdrvl/decoding)) — settle conflicting multi-source claims with source-ancestry deduplication
 - **`pack`** ([live WASM demo](https://cmdrvl.com/tools/pack/) · [GitHub](https://github.com/cmdrvl/pack)) — seal locks, coverage reports, and assessments into an offline-verifiable evidence pack
 
+**Pairing with hosted data & MCPs:** `coverage` scores local sample completeness against a declared universe. For public-market and CRE reference populations with explicit missingness, pair it with [**Reveal MCP**](https://cmdrvl.com/tools/reveal/) + [**Data MCP**](https://cmdrvl.com/tools/data/) (keyed warehouse datasets), [**News MCP**](https://cmdrvl.com/tools/news/) (keyed retained CRE & data-center coverage), and [**Evidence MCP**](https://cmdrvl.com/tools/evidence/) (keyed upstream lineage).
+
 Browse all 17 interactive CLI demos at **[cmdrvl.com/tools/](https://cmdrvl.com/tools/)**, embed browser verification with **[`@cmdrvl/web`](https://github.com/cmdrvl/web)**, or inspect the full open-source suite at **[github.com/cmdrvl](https://github.com/cmdrvl)**.
