@@ -144,7 +144,11 @@ fn origins(cell: &[u8]) -> Option<Vec<Vec<u8>>> {
     Some(ids.into_iter().filter(|id| !id.is_empty()).collect())
 }
 
-fn read_observed(table: &Table, columns: &Columns) -> Result<Vec<Entity>, Refusal> {
+fn read_observed(
+    table: &Table,
+    columns: &Columns,
+    scope: &BTreeSet<&[u8]>,
+) -> Result<Vec<Entity>, Refusal> {
     const INPUT: &str = "observed";
     fn find<'a>(
         table: &Table,
@@ -164,11 +168,32 @@ fn read_observed(table: &Table, columns: &Columns) -> Result<Vec<Entity>, Refusa
     let weight = find(table, "weight", &columns.weight)?;
     let status = find(table, "canon_status", &columns.canon_status)?;
     let origin = find(table, "origin", &columns.origin)?;
-    let stratum = find(table, "stratify_by", &columns.stratify_by)?;
+    let stratum = match columns.stratify_by.as_deref() {
+        Some(name)
+            if scope.is_empty() || table.headers.iter().any(|header| header == name.as_bytes()) =>
+        {
+            Some((column(table, INPUT, "stratify_by", name)?, name))
+        }
+        _ => None,
+    };
 
     let mut seen: BTreeMap<Key, usize> = BTreeMap::new();
     let mut entities = Vec::with_capacity(table.rows.len());
     for (row, cells) in table.rows.iter().enumerate() {
+        if let Some((index, name)) = stratum
+            && !scope.is_empty()
+            && !cells[index]
+                .as_deref()
+                .is_some_and(|cell| scope.contains(cell))
+        {
+            return Err(bad_cell(
+                INPUT,
+                "stratify_by",
+                name,
+                row,
+                "observed row is outside the requested strata",
+            ));
+        }
         let entity_status = match status {
             None => Status::Resolved,
             Some((index, name)) => match cells[index].as_deref() {
@@ -296,6 +321,7 @@ fn read_universe(
     universe: &Universe,
     key_names: &[String],
     stratify_by: Option<&str>,
+    scope: &BTreeSet<&[u8]>,
 ) -> Result<Roster, Refusal> {
     let input = format!("universe:{}", universe.name);
     let table = &universe.table;
@@ -310,6 +336,10 @@ fn read_universe(
     let mut members = BTreeMap::new();
     let mut rows: BTreeMap<Key, usize> = BTreeMap::new();
     for (row, cells) in table.rows.iter().enumerate() {
+        let stratum = stratum.and_then(|index| cells[index].as_deref());
+        if !scope.is_empty() && !stratum.is_some_and(|cell| scope.contains(cell)) {
+            continue;
+        }
         let key: Key = key_columns
             .iter()
             .map(|&index| cells[index].clone())
@@ -329,7 +359,13 @@ fn read_universe(
                 json!({ "input": input, "key": key_json(&key), "rows": [first + 1, row + 1] }),
             ));
         }
-        members.insert(key, stratum.and_then(|index| cells[index].clone()));
+        members.insert(key, stratum.map(<[u8]>::to_vec));
+    }
+    if !scope.is_empty() && members.is_empty() {
+        return Err(refuse(
+            RefusalCode::EmptyInput,
+            json!({"input": input, "problem": "no universe rows match the requested strata"}),
+        ));
     }
     Ok(Roster {
         name: universe.name.clone(),
@@ -445,6 +481,21 @@ pub(crate) fn evaluate_with_universe_keys(
             "no entity key: set columns.key in the spec or pass --key",
         ));
     }
+    let scope: BTreeSet<_> = columns
+        .stratum_filter
+        .iter()
+        .map(String::as_bytes)
+        .collect();
+    if !scope.is_empty() {
+        if columns.stratify_by.is_none() || universes.is_empty() {
+            return Err(bad_spec(
+                "a stratum filter requires a stratum column and at least one bound universe",
+            ));
+        }
+        if scope.contains(b"".as_slice()) {
+            return Err(bad_spec("stratum values must not be empty"));
+        }
+    }
     let has_denominator = !universes.is_empty() || declared_total.is_some();
     if has_denominator && spec.universe.is_none() {
         return Err(bad_spec(
@@ -505,7 +556,7 @@ pub(crate) fn evaluate_with_universe_keys(
     }
 
     // ── Read ────────────────────────────────────────────────────────────
-    let entities = read_observed(observed, columns)?;
+    let entities = read_observed(observed, columns, &scope)?;
     let universe_key = if request.universe_key.is_empty() {
         columns.key.as_slice()
     } else {
@@ -528,7 +579,7 @@ pub(crate) fn evaluate_with_universe_keys(
                     universe.name
                 )));
             }
-            read_universe(universe, key, columns.stratify_by.as_deref())
+            read_universe(universe, key, columns.stratify_by.as_deref(), &scope)
         })
         .collect::<Result<Vec<_>, _>>()?;
 
@@ -970,4 +1021,40 @@ pub(crate) fn evaluate_with_universe_keys(
         missing_sample,
         signals,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Table, Universe, read_universe};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn universe_scope_compares_exact_cell_bytes() {
+        let table = Table {
+            headers: vec![b"id".to_vec(), b"stratum".to_vec()],
+            rows: [
+                (b"a", Some(b"CMBS".as_slice())),
+                (b"b", Some(b"CMBS ".as_slice())),
+                (b"c", Some(b"cmbs".as_slice())),
+                (b"d", None),
+            ]
+            .into_iter()
+            .map(|(id, stratum)| vec![Some(id.to_vec()), stratum.map(<[u8]>::to_vec)])
+            .collect(),
+        };
+        let roster = read_universe(
+            &Universe {
+                name: "sec".into(),
+                table,
+            },
+            &["id".into()],
+            Some("stratum"),
+            &BTreeSet::from([b"CMBS".as_slice()]),
+        )
+        .unwrap();
+        assert_eq!(
+            roster.members.into_keys().collect::<Vec<_>>(),
+            [vec![b"a".to_vec()]]
+        );
+    }
 }

@@ -43,6 +43,14 @@ fn render_verdict(report: &Report) -> String {
     let signal = |name: &str| report.policy_signals.get(name).copied().unwrap_or("?");
 
     let _ = writeln!(out, "\nUniverse: {}", signal("universe_band"));
+    if !inputs.stratum_filter.is_empty() {
+        let _ = writeln!(
+            out,
+            "  scope ({}): {}",
+            inputs.columns.stratify_by.as_deref().unwrap_or_default(),
+            serde_json::json!(inputs.stratum_filter)
+        );
+    }
     for roster in &metrics.rosters {
         let pack = inputs
             .universes

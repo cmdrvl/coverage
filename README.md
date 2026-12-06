@@ -128,6 +128,13 @@ A complete policy is in [`tests/fixtures/market_claim.assess.yaml`](./tests/fixt
 
 **Strata.** With `--stratify-by` and a roster that carries the same column, each stratum's coverage is reported. A stratum the roster has and the observed records lack is `STRATUM_MISSING`, however high overall coverage is.
 
+Add repeatable `--stratum <VALUE>` flags to scope the denominator to exact
+values in each bound roster. The input hash and Pack ID still identify the
+original file. With a stratum column in the observed table, any row outside
+scope returns `E_BAD_CELL`. Without that column, observed keys outside the
+scoped roster are reported as extra entities. Every bound roster must
+contain at least one matching row. A roster with no matches returns `E_EMPTY_INPUT`.
+
 ## The Spec File
 
 ```yaml
@@ -202,6 +209,7 @@ coverage <OBSERVED> --spec <SPEC> [OPTIONS]
 | `--origin-col <COL>` | Origin source ids, for `n_indep`. A JSON array of strings, or ids separated by `\|` or `;`. |
 | `--canon-status-col <COL>` | `resolved`, `unresolved` or `ambiguous`. |
 | `--stratify-by <COL>` | Stratum column. |
+| `--stratum <VALUE>` | Scope the universe to an exact stratum. Repeat to include more. Overrides `columns.stratum_filter`. |
 | `--lock <LOCKFILE>` | Require a `lock.v0` pin for each loose file and enforce any matching Pack member pins. Repeatable. |
 | `--delimiter <DELIM>` | Force a CSV delimiter: `comma`, `tab`, `semicolon`, `pipe`, `caret`, `0xNN` or one character. |
 | `--json` | One JSON object on one line. |

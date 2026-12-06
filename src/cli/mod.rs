@@ -212,6 +212,11 @@ fn resolve_columns(spec: &Spec, args: &Args) -> Columns {
         canon_status: pick(&args.canon_status_col, &spec.columns.canon_status),
         origin: pick(&args.origin_col, &spec.columns.origin),
         stratify_by: pick(&args.stratify_by, &spec.columns.stratify_by),
+        stratum_filter: if args.stratum.is_empty() {
+            spec.columns.stratum_filter.clone()
+        } else {
+            args.stratum.clone()
+        },
     }
 }
 
@@ -322,6 +327,7 @@ fn evaluate_files(
             declared_total: declared_total.as_ref().map(ExactDecimal::to_key_string),
             declared_source,
             columns: ColumnsInfo::resolved(&columns, &keys.fallback),
+            stratum_filter: columns.sorted_strata(),
             locks: locks.info(),
         },
     ))
@@ -405,6 +411,11 @@ fn run_evaluation(
         }
         if !args.universe_key.is_empty() {
             params["universe_key"] = json!(args.universe_key);
+        }
+        if let Some(inputs) = &report.inputs
+            && !inputs.stratum_filter.is_empty()
+        {
+            params["stratum_filter"] = json!(inputs.stratum_filter);
         }
         let facts = witness::RunFacts {
             inputs,

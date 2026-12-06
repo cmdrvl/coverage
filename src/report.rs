@@ -285,6 +285,8 @@ pub struct Inputs {
     pub declared_total: Option<String>,
     pub declared_source: Option<DeclaredInfo>,
     pub columns: ColumnsInfo,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stratum_filter: Vec<String>,
     pub locks: Vec<LockInfo>,
 }
 

@@ -131,6 +131,7 @@ fn evaluate_csv(
             declared_total: declared_total.as_ref().map(ExactDecimal::to_key_string),
             declared_source: None,
             columns: ColumnsInfo::resolved(columns, options.universe_key),
+            stratum_filter: columns.sorted_strata(),
             locks: Vec::new(),
         },
     ))

@@ -38,6 +38,16 @@ pub struct Columns {
     pub canon_status: Option<String>,
     pub origin: Option<String>,
     pub stratify_by: Option<String>,
+    pub stratum_filter: Vec<String>,
+}
+
+impl Columns {
+    pub(crate) fn sorted_strata(&self) -> Vec<String> {
+        let mut strata = self.stratum_filter.clone();
+        strata.sort();
+        strata.dedup();
+        strata
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -128,6 +138,8 @@ struct RawColumns {
     canon_status: Option<String>,
     origin: Option<String>,
     stratify_by: Option<String>,
+    #[serde(default)]
+    stratum_filter: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -254,6 +266,7 @@ impl Spec {
             canon_status: name("canon_status", raw.columns.canon_status)?,
             origin: name("origin", raw.columns.origin)?,
             stratify_by: name("stratify_by", raw.columns.stratify_by)?,
+            stratum_filter: raw.columns.stratum_filter,
         };
 
         let universe = raw

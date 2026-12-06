@@ -1241,6 +1241,96 @@ fn rows_with_no_origin_are_one_group_not_independent_observations() {
 }
 
 #[test]
+fn exact_stratum_scope_preserves_pack_identity_and_checks_observed_rows() {
+    let sandbox = Sandbox::new();
+    let mut rows = String::from("id,asset_bucket\n");
+    for (kind, count) in [("RMBS", 40), ("CMBS", 20), ("Auto", 7), ("Other", 25)] {
+        for index in 1..=count {
+            rows.push_str(&format!("{kind}-{index},{kind}\n"));
+        }
+    }
+    let (pack, manifest) = sealed_pack(&sandbox, &[("filings.csv", rows.as_bytes())]);
+    let observed = sandbox.write(
+        "observed.csv",
+        format!(
+            "id\n{}",
+            (1..=18).map(|i| format!("CMBS-{i}\n")).collect::<String>()
+        ),
+    );
+    let spec = sandbox.write("scope.yaml", spec_yaml(
+        "  key: id\n  stratify_by: asset_bucket\n  stratum_filter: [CMBS]\n",
+        "  universe:\n    complete_min: 1\n    partial_min: 0.5\n  stratum_balance:\n    min_stratum_coverage: 0.5\n",
+    ));
+    let roster = format!("sec={pack}#filings.csv");
+    let args = [
+        observed.as_str(),
+        "--spec",
+        &spec,
+        "--universe",
+        &roster,
+        "--no-witness",
+    ];
+    let output = sandbox.run(&[&args[..], &["--json"]].concat());
+    assert_eq!(exit(&output), 1, "{}", stdout(&output));
+    let report = json(&output);
+    assert_eq!(report["inputs"]["stratum_filter"], json!(["CMBS"]));
+    let input = &report["inputs"]["universes"][0];
+    assert_eq!(input["rows"], 92);
+    assert_eq!(input["pack"]["pack_id"], manifest["pack_id"]);
+    assert_eq!(input["pack"]["member"], "filings.csv");
+    assert_eq!(
+        input["content_hash"],
+        cmdrvl_core::hash::hash_bytes(cmdrvl_core::hash::Algorithm::Sha256, rows.as_bytes())
+    );
+    assert_eq!(
+        report["metrics"]["universe"]["claimed_universe_entities"],
+        20
+    );
+    assert_eq!(report["metrics"]["universe"]["matched_entities"], 18);
+    assert_eq!(report["metrics"]["universe"]["entity_coverage_ratio"], 0.9);
+    assert_eq!(signal(&report, "universe_band"), "PARTIAL_KNOWN_MISSING");
+    assert!(stdout(&sandbox.run(&args)).contains("scope (asset_bucket): [\"CMBS\"]"));
+
+    let union = json(
+        &sandbox.run(
+            &[
+                &args[..],
+                &[
+                    "--stratum",
+                    "RMBS",
+                    "--stratum",
+                    "CMBS",
+                    "--stratum",
+                    "RMBS",
+                    "--json",
+                ],
+            ]
+            .concat(),
+        ),
+    );
+    assert_eq!(union["inputs"]["stratum_filter"], json!(["CMBS", "RMBS"]));
+    assert_eq!(
+        union["metrics"]["universe"]["claimed_universe_entities"],
+        60
+    );
+    assert_eq!(signal(&union, "stratum_balance_band"), "STRATUM_MISSING");
+    let typo = sandbox.run(&[&args[..], &["--stratum", "cmbs", "--json"]].concat());
+    assert_eq!(exit(&typo), 2);
+    assert_eq!(json(&typo)["refusal"]["code"], "E_EMPTY_INPUT");
+
+    sandbox.write("observed.csv", "id\nCMBS-1\nRMBS-1\n");
+    let extra = json(&sandbox.run(&[&args[..], &["--json"]].concat()));
+    assert_eq!(extra["metrics"]["universe"]["extra_entities"], 1);
+    sandbox.write(
+        "observed.csv",
+        "id,asset_bucket\nCMBS-1,CMBS\nRMBS-1,RMBS\n",
+    );
+    let leakage = sandbox.run(&[&args[..], &["--json"]].concat());
+    assert_eq!(exit(&leakage), 2);
+    assert_eq!(json(&leakage)["refusal"]["code"], "E_BAD_CELL");
+}
+
+#[test]
 fn a_stratum_with_no_coverage_is_missing_even_when_overall_coverage_is_high() {
     let sandbox = Sandbox::new();
     let mut roster = String::from("id,vintage\n");

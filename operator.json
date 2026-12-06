@@ -1,7 +1,7 @@
 {
   "schema_version": "operator.v1",
   "name": "coverage",
-  "tool_version": "0.2.0",
+  "tool_version": "0.3.0",
   "contract_version": "1.0.0",
   "description": "Deterministic population coverage and statistical adequacy: reports how much of a claimed population the observed records represent (k/N, observed mass over declared mass), field completeness, and whether the sample is large, independent and spread enough, as bands that assess routes on.",
   "repository": "https://github.com/cmdrvl/coverage",
@@ -115,6 +115,13 @@
       "flag": "--stratify-by",
       "type": "string",
       "description": "Stratum column, for per-stratum coverage. Overrides columns.stratify_by."
+    },
+    {
+      "name": "stratum",
+      "flag": "--stratum",
+      "type": "string",
+      "repeatable": true,
+      "description": "Scope each bound universe to exact stratum values. Requires a stratum column and overrides columns.stratum_filter."
     },
     {
       "name": "lock",

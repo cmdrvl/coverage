@@ -477,7 +477,7 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "coverage"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "cmdrvl-core 0.1.0 (git+https://github.com/cmdrvl/core?rev=b586ad301501142a663c9905ea243ba268047125)",

@@ -70,6 +70,10 @@ pub struct Args {
     #[arg(long, value_name = "COL")]
     pub stratify_by: Option<String>,
 
+    /// Limit each bound universe to this exact stratum value. Repeat to include more.
+    #[arg(long, value_name = "VALUE")]
+    pub stratum: Vec<String>,
+
     /// Verify the bound input files against a lock.v0 lockfile. Repeatable.
     #[arg(long, value_name = "LOCKFILE")]
     pub lock: Vec<PathBuf>,

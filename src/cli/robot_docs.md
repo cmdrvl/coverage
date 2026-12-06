@@ -46,6 +46,7 @@ Consuming Pack inputs
 
 - Bind a verified member as `PACK_DIR#MEMBER` for the observed dataset, a roster, or the declared total. Append `#Sheet` to a workbook member to select its sheet.
 - For different roster headers, repeat `--universe-key NAME=COL[,COL...]`. A bare column list sets the fallback and defaults to the observed key.
+- Pair `--stratify-by COL` with repeatable `--stratum VALUE` to use only exact matches in each verified roster. The report records the selected strata alongside the original member hashes and Pack IDs.
 - Select a declared total with `--declared-field FIELD`. Use a JSON key, JSON Pointer, or table column. Use `--declared-row COL=VALUE` to select a unique table row.
 - Reports and witness entries identify the Pack and member. Use `pack verify` for whole-Pack and signature verification.
 

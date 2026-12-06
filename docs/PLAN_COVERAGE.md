@@ -172,6 +172,7 @@ Let the observed relation contain distinct entities $i \in \{1, \dots, n\}$ (aft
      Notice $1 \le n_{\text{eff}} \le n_{\text{obs}}$. Equal weights give $n_{\text{eff}} = n_{\text{obs}}$; one entity holding $85\%$ of total weight collapses $n_{\text{eff}}$ toward $\approx 1.38$.
    - **Concentration ratios:** `top_1_weight_share` and `top_3_weight_share`.
    - **Stratum balance (optional `--stratify-by <COL>`):** Per-stratum entity/mass coverage ratios and `zero_coverage_strata` count, catching selection bias where overall coverage is high (`90%`) while an entire vintage, property type, or servicer is `0%`.
+   - **Stratum scope:** Repeatable `--stratum <VALUE>` (overrides `columns.stratum_filter`) requires a stratum column and at least one universe. Each roster is evaluated only over rows whose stratum matches a selected value byte-for-byte. The input receipt keeps the original member hash and Pack ID, and `inputs.stratum_filter` lists the active values in sorted order. A bound roster with zero matching rows returns `E_EMPTY_INPUT`. If the observed table contains the stratum column, an out-of-scope or null stratum returns `E_BAD_CELL`. If the column is absent, compare every observed key with the scoped roster and keep unmatched keys as extra entities.
 
 ---
 
@@ -206,6 +207,7 @@ Data & denominator options:
   --decoding <PATH>               decoding output supplying claim ancestry for n_indep
   --canon-status-col <COL>        Column holding canon status (resolved|unresolved|ambiguous)
   --stratify-by <COL>             Optional stratum column for dropout/skew analysis
+  --stratum <VALUE>              Scope roster rows to an exact stratum. Repeat to include more.
   --lock <LOCKFILE>               Verify bound input bytes against lock.v0 (repeatable)
 
 Output & ledger options:

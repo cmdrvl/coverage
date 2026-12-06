@@ -1,6 +1,6 @@
 [package]
 name = "coverage"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 authors = ["CMD+RVL <engineering@cmdrvl.com>"]
 description = "Deterministic population coverage and statistical adequacy: how much of the claimed population the observed records represent, and whether that supports the claim."
