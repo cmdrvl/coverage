@@ -257,6 +257,8 @@ pub struct ColumnsInfo {
     pub weight: Option<String>,
     pub canon_status: Option<String>,
     pub origin: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decoding_claim_id: Option<String>,
     pub stratify_by: Option<String>,
 }
 
@@ -273,6 +275,7 @@ impl ColumnsInfo {
             weight: columns.weight.clone(),
             canon_status: columns.canon_status.clone(),
             origin: columns.origin.clone(),
+            decoding_claim_id: columns.decoding_claim_id.clone(),
             stratify_by: columns.stratify_by.clone(),
         }
     }
@@ -284,6 +287,8 @@ pub struct Inputs {
     pub universes: Vec<UniverseInfo>,
     pub declared_total: Option<String>,
     pub declared_source: Option<DeclaredInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decoding: Option<FileInfo>,
     pub columns: ColumnsInfo,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stratum_filter: Vec<String>,

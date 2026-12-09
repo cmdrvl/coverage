@@ -62,6 +62,14 @@ pub struct Args {
     #[arg(long, value_name = "COL")]
     pub origin_col: Option<String>,
 
+    /// Read claim.v0 JSONL to resolve origin source ids for n_indep.
+    #[arg(long, value_name = "JSONL")]
+    pub decoding: Option<PathBuf>,
+
+    /// Observed column whose bytes match the Decoding claim IDs (overrides the spec).
+    #[arg(long, value_name = "COL")]
+    pub decoding_claim_col: Option<String>,
+
     /// Column holding canon status: resolved, unresolved or ambiguous (overrides the spec).
     #[arg(long, value_name = "COL")]
     pub canon_status_col: Option<String>,

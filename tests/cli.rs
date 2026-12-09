@@ -1131,6 +1131,60 @@ fn no_row_carrying_the_value_is_a_finding_not_a_refusal() {
 }
 
 #[test]
+fn decoding_claim_ids_join_exactly_and_unknown_ancestry_adds_no_independence() {
+    let sandbox = Sandbox::new();
+    let spec = sandbox.write(
+        "s.yaml",
+        spec_yaml(
+            "  key: id\n  decoding_claim_id: claim\n",
+            "  universe:\n    complete_min: 0.9\n    partial_min: 0.5\n    allow_unknown_universe: true\n  sample_adequacy:\n    require_ancestry: true\n",
+        ),
+    );
+    let ids = ['1', '2', '3', '4'].map(|digit| format!("sha256:{}", digit.to_string().repeat(64)));
+    let claim = |id: &str, status: &str, origins: &[&str]| {
+        json!({
+            "event": "claim.v0", "claim_id": id,
+            "source": { "kind": "repo_scan", "scanner": "test",
+                "artifact_id": id, "locator": { "kind": "file_range", "value": "source.txt#L1" } },
+            "subject": { "kind": "report", "id": "report" }, "property_type": "exists",
+            "value": true, "confidence": 1.0,
+            "context": { "period": "2026" },
+            "ancestry": { "status": status, "origin_source_ids": origins },
+        })
+    };
+    let claims = sandbox.write(
+        "claims.jsonl",
+        format!(
+            "{}\n{}\n{}\n",
+            claim(&ids[0], "known", &["source-a"]),
+            claim(&ids[1], "known", &["source-a", "source-b"]),
+            claim(&ids[2], "unknown", &["unverified"]),
+        ),
+    );
+    let observed = sandbox.write(
+        "observed.csv",
+        format!(
+            "id,claim\na,{}\nb,{}\nc,{}\nd,{}\ne,\n",
+            ids[0], ids[1], ids[2], ids[3]
+        ),
+    );
+    let output = sandbox.run(&[&observed, "--spec", &spec, "--decoding", &claims, "--json"]);
+    let report = json(&output);
+    let sample = &report["metrics"]["sample_adequacy"];
+    assert_eq!(sample["n_indep"], 1);
+    assert_eq!(sample["origin_missing_entities"], 3);
+    assert_eq!(signal(&report, "sample_adequacy_band"), "INSUFFICIENT");
+    assert_eq!(report["inputs"]["decoding"]["source"], claims);
+    assert_eq!(report["inputs"]["columns"]["decoding_claim_id"], "claim");
+    let malformed = sandbox.write("wrong.jsonl", "{\"event\":\"convergence.v0\"}\n");
+    refused(
+        &sandbox,
+        &[&observed, "--spec", &spec, "--decoding", &malformed],
+        "E_BAD_CELL",
+    );
+}
+
+#[test]
 fn required_ancestry_missing_on_a_row_is_insufficient() {
     let sandbox = Sandbox::new();
     let thresholds = "  universe:\n    complete_min: 0.9\n    partial_min: 0.5\n    allow_unknown_universe: true\n  sample_adequacy:\n    require_ancestry: true\n";

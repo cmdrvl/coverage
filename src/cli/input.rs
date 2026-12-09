@@ -9,7 +9,7 @@ use cmdrvl_core::lockfile::{self, LockV0, MemberVerdict};
 use cmdrvl_tabular::{CsvOptions, OpenOptions, SheetSel};
 use serde_json::{Value, json};
 
-use crate::engine::Table;
+use crate::engine::{ClaimOrigins, Table};
 use crate::memory::{bad_denominator, parse_declared_total};
 use crate::refusal::{Refusal, RefusalCode, refuse};
 use crate::report::LockInfo;
@@ -93,6 +93,45 @@ pub fn load_table(input: &str, path: &Path, locks: &Locks) -> Result<(Loaded, Ta
     let bound = BoundFile::read(input, path, locks)?;
     let table = bound.table(input, locks.delimiter)?;
     Ok((bound.loaded, table))
+}
+
+pub fn load_decoding(path: &Path, locks: &Locks) -> Result<(Loaded, ClaimOrigins), Refusal> {
+    use decoding::contracts::claim::{AncestryStatus, parse_claim};
+
+    let bound = BoundFile::read("decoding", path, locks)?;
+    let bad_claim = |line: usize, problem: &str| {
+        refuse(
+            RefusalCode::BadCell,
+            json!({"input": "decoding", "row": line, "problem": problem}),
+        )
+    };
+    let mut claims = ClaimOrigins::new();
+    for (index, raw) in bound.bytes.split(|byte| *byte == b'\n').enumerate() {
+        let line = index + 1;
+        let raw = std::str::from_utf8(raw).map_err(|_| bad_claim(line, "expected UTF-8 JSONL"))?;
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let claim = parse_claim(raw).map_err(|error| bad_claim(line, &error.reason))?;
+        let origins = claim
+            .ancestry
+            .filter(|ancestry| ancestry.status == AncestryStatus::Known)
+            .map(|ancestry| {
+                ancestry
+                    .origin_source_ids
+                    .into_iter()
+                    .map(String::into_bytes)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if claims
+            .insert(claim.claim_id.into_bytes(), origins)
+            .is_some()
+        {
+            return Err(bad_claim(line, "duplicate claim_id"));
+        }
+    }
+    Ok((bound.loaded, claims))
 }
 
 struct BoundFile {

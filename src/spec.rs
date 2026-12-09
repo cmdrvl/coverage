@@ -37,6 +37,7 @@ pub struct Columns {
     pub weight: Option<String>,
     pub canon_status: Option<String>,
     pub origin: Option<String>,
+    pub decoding_claim_id: Option<String>,
     pub stratify_by: Option<String>,
     pub stratum_filter: Vec<String>,
 }
@@ -137,6 +138,7 @@ struct RawColumns {
     weight: Option<String>,
     canon_status: Option<String>,
     origin: Option<String>,
+    decoding_claim_id: Option<String>,
     stratify_by: Option<String>,
     #[serde(default)]
     stratum_filter: Vec<String>,
@@ -265,6 +267,7 @@ impl Spec {
             weight: name("weight", raw.columns.weight)?,
             canon_status: name("canon_status", raw.columns.canon_status)?,
             origin: name("origin", raw.columns.origin)?,
+            decoding_claim_id: name("decoding_claim_id", raw.columns.decoding_claim_id)?,
             stratify_by: name("stratify_by", raw.columns.stratify_by)?,
             stratum_filter: raw.columns.stratum_filter,
         };

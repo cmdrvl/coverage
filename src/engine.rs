@@ -55,6 +55,7 @@ pub struct Evaluation {
 }
 
 type Key = Vec<Vec<u8>>;
+pub(crate) type ClaimOrigins = BTreeMap<Vec<u8>, Vec<Vec<u8>>>;
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -148,6 +149,7 @@ fn read_observed(
     table: &Table,
     columns: &Columns,
     scope: &BTreeSet<&[u8]>,
+    ancestry: Option<&ClaimOrigins>,
 ) -> Result<Vec<Entity>, Refusal> {
     const INPUT: &str = "observed";
     fn find<'a>(
@@ -168,6 +170,7 @@ fn read_observed(
     let weight = find(table, "weight", &columns.weight)?;
     let status = find(table, "canon_status", &columns.canon_status)?;
     let origin = find(table, "origin", &columns.origin)?;
+    let claim_id = find(table, "decoding_claim_id", &columns.decoding_claim_id)?;
     let stratum = match columns.stratify_by.as_deref() {
         Some(name)
             if scope.is_empty() || table.headers.iter().any(|header| header == name.as_bytes()) =>
@@ -283,9 +286,13 @@ fn read_observed(
             },
         };
 
-        let entity_origins = match origin {
-            None => Vec::new(),
-            Some((index, name)) => match cells[index].as_deref() {
+        let entity_origins = match (origin, claim_id, ancestry) {
+            (_, Some((index, _)), Some(ancestry)) => cells[index]
+                .as_deref()
+                .and_then(|id| ancestry.get(id))
+                .cloned()
+                .unwrap_or_default(),
+            (Some((index, name)), _, _) => match cells[index].as_deref() {
                 None => Vec::new(),
                 Some(cell) => origins(cell).ok_or_else(|| {
                     bad_cell(
@@ -297,6 +304,7 @@ fn read_observed(
                     )
                 })?,
             },
+            _ => Vec::new(),
         };
 
         entities.push(Entity {
@@ -458,12 +466,13 @@ fn severity(band: UniverseBand) -> u8 {
 }
 
 pub fn evaluate(request: &Request<'_>) -> Result<Evaluation, Refusal> {
-    evaluate_with_universe_keys(request, &BTreeMap::new())
+    evaluate_with_universe_keys(request, &BTreeMap::new(), None)
 }
 
 pub(crate) fn evaluate_with_universe_keys(
     request: &Request<'_>,
     universe_keys: &BTreeMap<String, Vec<String>>,
+    ancestry: Option<&ClaimOrigins>,
 ) -> Result<Evaluation, Refusal> {
     let Request {
         spec,
@@ -476,6 +485,16 @@ pub(crate) fn evaluate_with_universe_keys(
     } = *request;
 
     // ── What the spec and the bindings must agree on ────────────────────
+    if columns.decoding_claim_id.is_some() != ancestry.is_some() {
+        return Err(bad_spec(
+            "Decoding ancestry requires both --decoding and a decoding claim ID column",
+        ));
+    }
+    if ancestry.is_some() && columns.origin.is_some() {
+        return Err(bad_spec(
+            "Decoding ancestry and an origin column cannot be combined",
+        ));
+    }
     if columns.key.is_empty() {
         return Err(bad_spec(
             "no entity key: set columns.key in the spec or pass --key",
@@ -535,7 +554,7 @@ pub(crate) fn evaluate_with_universe_keys(
                 "thresholds.sample_adequacy uses n_eff or top-1 share, but there is no weight column",
             ));
         }
-        if thresholds.needs_origin() && columns.origin.is_none() {
+        if thresholds.needs_origin() && columns.origin.is_none() && ancestry.is_none() {
             return Err(bad_spec(
                 "thresholds.sample_adequacy uses n_indep, but there is no origin column",
             ));
@@ -556,7 +575,7 @@ pub(crate) fn evaluate_with_universe_keys(
     }
 
     // ── Read ────────────────────────────────────────────────────────────
-    let entities = read_observed(observed, columns, &scope)?;
+    let entities = read_observed(observed, columns, &scope, ancestry)?;
     let universe_key = if request.universe_key.is_empty() {
         columns.key.as_slice()
     } else {
@@ -872,10 +891,11 @@ pub(crate) fn evaluate_with_universe_keys(
             weight_shape(&weights)
         })
         .flatten();
-    let independence = columns
-        .origin
-        .is_some()
-        .then(|| independent_components(&bearing));
+    let independence = (columns.origin.is_some() || ancestry.is_some()).then(|| {
+        let (components, unknown) = independent_components(&bearing);
+        let unknown_component = u64::from(ancestry.is_some() && unknown > 0);
+        (components - unknown_component, unknown)
+    });
     let sample_band = spec.sample_adequacy.as_ref().map_or(SampleBand::NotApplicable, |thresholds| {
         let below_count = |have: Option<u64>, floor: Option<u64>| {
             matches!((have, floor), (Some(have), Some(floor)) if have < floor)

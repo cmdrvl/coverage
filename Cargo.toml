@@ -1,6 +1,6 @@
 [package]
 name = "coverage"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 authors = ["CMD+RVL <engineering@cmdrvl.com>"]
 description = "Deterministic population coverage and statistical adequacy: how much of the claimed population the observed records represent, and whether that supports the claim."
@@ -21,12 +21,13 @@ required-features = ["cli"]
 
 [features]
 default = ["cli"]
-cli = ["dep:clap", "dep:pack", "cmdrvl-tabular/zstd"]
+cli = ["dep:clap", "dep:decoding", "dep:pack", "cmdrvl-tabular/zstd"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"], optional = true }
 cmdrvl-core = { git = "https://github.com/cmdrvl/core", rev = "b586ad301501142a663c9905ea243ba268047125", default-features = false }
 cmdrvl-tabular = { git = "https://github.com/cmdrvl/tabular", rev = "11c752056b71c7aadce249cf5e449f78f03f38d4", default-features = false, features = ["preserve-order"] }
+decoding = { git = "https://github.com/cmdrvl/decoding", rev = "14594c0723a327d46a6496638800c1db69d94adf", default-features = false, optional = true }
 pack = { git = "https://github.com/cmdrvl/pack", rev = "acc9de5abb973ede1eee9371443fa66897c0fb17", default-features = false, optional = true }
 num-bigint = "0.4"
 serde = { version = "1", features = ["derive"] }

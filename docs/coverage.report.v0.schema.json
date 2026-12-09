@@ -39,6 +39,7 @@
               "uniqueItems": true,
               "items": { "type": "string", "minLength": 1 }
             },
+            "decoding": { "$ref": "#/properties/inputs/oneOf/1/properties/observed" },
             "observed": {
               "type": "object",
               "additionalProperties": false,
@@ -98,6 +99,7 @@
                 "weight": { "type": ["string", "null"] },
                 "canon_status": { "type": ["string", "null"] },
                 "origin": { "type": ["string", "null"] },
+                "decoding_claim_id": { "type": "string", "minLength": 1 },
                 "stratify_by": { "type": ["string", "null"] }
               }
             },

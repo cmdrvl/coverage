@@ -211,6 +211,7 @@ fn resolve_columns(spec: &Spec, args: &Args) -> Columns {
         weight: pick(&args.weight, &spec.columns.weight),
         canon_status: pick(&args.canon_status_col, &spec.columns.canon_status),
         origin: pick(&args.origin_col, &spec.columns.origin),
+        decoding_claim_id: pick(&args.decoding_claim_col, &spec.columns.decoding_claim_id),
         stratify_by: pick(&args.stratify_by, &spec.columns.stratify_by),
         stratum_filter: if args.stratum.is_empty() {
             spec.columns.stratum_filter.clone()
@@ -260,6 +261,22 @@ fn evaluate_files(
 
     let (observed_file, observed) = input::load_table("observed", observed_path, &locks)?;
     trail.files.push(observed_file.clone());
+    let (decoding, ancestry) = match &args.decoding {
+        Some(path) => {
+            let (file, ancestry) = input::load_decoding(path, &locks)?;
+            trail.files.push(file.clone());
+            (
+                Some(FileInfo {
+                    source: file.source,
+                    content_hash: file.sha256,
+                    rows: ancestry.len() as u64,
+                    pack: file.pack.map(|pin| pin.reference),
+                }),
+                Some(ancestry),
+            )
+        }
+        None => (None, None),
+    };
 
     let mut universes = Vec::with_capacity(bindings.len());
     let mut universe_info = Vec::with_capacity(bindings.len());
@@ -314,7 +331,7 @@ fn evaluate_files(
         sample_limit: args.sample_missing,
     };
     Ok(Report::from_evaluation(
-        crate::engine::evaluate_with_universe_keys(&request, &keys.overrides)?,
+        crate::engine::evaluate_with_universe_keys(&request, &keys.overrides, ancestry.as_ref())?,
         spec_info,
         Inputs {
             observed: FileInfo {
@@ -326,6 +343,7 @@ fn evaluate_files(
             universes: universe_info,
             declared_total: declared_total.as_ref().map(ExactDecimal::to_key_string),
             declared_source,
+            decoding,
             columns: ColumnsInfo::resolved(&columns, &keys.fallback),
             stratum_filter: columns.sorted_strata(),
             locks: locks.info(),

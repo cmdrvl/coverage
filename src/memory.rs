@@ -130,6 +130,7 @@ fn evaluate_csv(
             universes: universe_info,
             declared_total: declared_total.as_ref().map(ExactDecimal::to_key_string),
             declared_source: None,
+            decoding: None,
             columns: ColumnsInfo::resolved(columns, options.universe_key),
             stratum_filter: columns.sorted_strata(),
             locks: Vec::new(),

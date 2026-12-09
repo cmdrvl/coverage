@@ -83,4 +83,4 @@ Composition:
 - coverage -> assess: `assess verify.report.json coverage.report.json --policy p.yaml`. Match on `coverage: { signals: { sample_adequacy_band: INSUFFICIENT } }`.
 - Evaluation runs append one record to the witness ledger unless --no-witness.
 
-Not in this release: reading ancestry from a decoding report (--decoding); pass origin ids in a column with --origin-col instead.
+Use `--decoding claims.jsonl --decoding-claim-col COL` to join observed rows to Decoding `claim.v0` ancestry by exact claim ID. Missing or unknown ancestry contributes zero independent corroboration. Use either this join or `--origin-col`.
