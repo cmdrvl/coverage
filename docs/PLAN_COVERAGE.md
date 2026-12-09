@@ -515,6 +515,18 @@ Not implemented:
 
 ## Decisions on open points
 
+Schema version 1 accepts optional `columns.sum` (CLI override
+`--sum-column`). It holds exact signed decimals and refuses nulls.
+The weight role still supplies non-negative weights. When both roles are
+present, the report retains `observed_mass` and reconciles `observed_sum`
+against `declared_sum`. The `signed_delta` is observed minus declared.
+For a nonzero declared sum, the coverage ratio is observed divided by
+declared. A negative ratio is insufficient. Gap and excess are absolute
+residuals assigned according to whether the ratio is below or above one.
+For a zero declared sum, the ratio is null. Equality gives a complete
+mass band and zero gap and excess. A nonzero observed sum gives an
+insufficient mass band, an absolute gap, and zero excess.
+
 **Which bands are evaluated.** Each `thresholds` section present in the spec is evaluated; an absent section gives `NOT_APPLICABLE` (or `NOT_EVALUATED` for strata and identity). `claim_type` is recorded in the report and does not change the evaluation.
 
 **What a spec must contain for the inputs bound.** These refuse with `E_BAD_SPEC`: a denominator bound with no `thresholds.universe`; a declared total with no weight column or no `over_coverage_max`; two or more rosters with no `universe_agreement_min`; a threshold that needs a value, weight, origin or stratum column that is not named. The spec parser rejects unknown fields.

@@ -189,6 +189,7 @@ pub fn load_declared(
     locks: &Locks,
     field: Option<&str>,
     selector: Option<&str>,
+    signed: bool,
 ) -> Result<(Loaded, ExactDecimal), Refusal> {
     const INPUT: &str = "declared";
     let bound = BoundFile::read(INPUT, path, locks)?;
@@ -237,7 +238,7 @@ pub fn load_declared(
             ));
         };
         let cell = row[column].as_deref().unwrap_or_default();
-        let total = parse_declared_total(&String::from_utf8_lossy(cell))?;
+        let total = parse_declared_total(&String::from_utf8_lossy(cell), signed)?;
         return Ok((bound.loaded, total));
     }
 
@@ -262,7 +263,7 @@ pub fn load_declared(
         document.get(field)
     };
     let total = match value.unwrap_or(&Value::Null) {
-        Value::String(text) => parse_declared_total(text)?,
+        Value::String(text) => parse_declared_total(text, signed)?,
         // Writers may round a JSON fraction before we ever see its text.
         Value::Number(number) => {
             let text = number.as_str();
@@ -276,7 +277,7 @@ pub fn load_declared(
                     json!(number),
                 ));
             }
-            parse_declared_total(text)?
+            parse_declared_total(text, signed)?
         }
         other => {
             return Err(bad_denominator(

@@ -1,7 +1,7 @@
 {
   "schema_version": "operator.v1",
   "name": "coverage",
-  "tool_version": "0.4.0",
+  "tool_version": "0.5.0",
   "contract_version": "1.0.0",
   "description": "Deterministic population coverage and statistical adequacy: reports how much of a claimed population the observed records represent (k/N, observed mass over declared mass), field completeness, and whether the sample is large, independent and spread enough, as bands that assess routes on.",
   "repository": "https://github.com/cmdrvl/coverage",
@@ -60,6 +60,12 @@
       "description": "Weight or balance column, for mass coverage and n_eff. Overrides columns.weight."
     },
     {
+      "name": "sum_column",
+      "flag": "--sum-column",
+      "type": "string",
+      "description": "Signed decimal column for reconciliation against a declared total. Overrides columns.sum."
+    },
+    {
       "name": "universe",
       "flag": "--universe",
       "type": "string",
@@ -77,7 +83,7 @@
       "name": "declared_total",
       "flag": "--declared-total",
       "type": "string",
-      "description": "Declared aggregate total, a positive plain decimal, that the observed weights are measured against"
+      "description": "Declared decimal total to reconcile. The weight path requires a positive total. The sum column also accepts zero and negative totals."
     },
     {
       "name": "declared",

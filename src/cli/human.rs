@@ -72,6 +72,16 @@ fn render_verdict(report: &Report) -> String {
         );
     }
     let universe = &metrics.universe;
+    if let (Some(observed), Some(declared), Some(delta)) = (
+        &universe.observed_sum,
+        &universe.declared_sum,
+        &universe.signed_delta,
+    ) {
+        let _ = writeln!(
+            out,
+            "  signed sum: {observed} against {declared} declared (delta {delta})"
+        );
+    }
     if let (Some(observed), Some(declared), Some(ratio)) = (
         &universe.observed_mass,
         &universe.declared_mass,

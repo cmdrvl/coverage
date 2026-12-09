@@ -209,6 +209,7 @@ fn resolve_columns(spec: &Spec, args: &Args) -> Columns {
         },
         value: pick(&args.value, &spec.columns.value),
         weight: pick(&args.weight, &spec.columns.weight),
+        sum: pick(&args.sum_column, &spec.columns.sum),
         canon_status: pick(&args.canon_status_col, &spec.columns.canon_status),
         origin: pick(&args.origin_col, &spec.columns.origin),
         decoding_claim_id: pick(&args.decoding_claim_col, &spec.columns.decoding_claim_id),
@@ -300,13 +301,14 @@ fn evaluate_files(
 
     let mut declared_source = None;
     let declared_total: Option<ExactDecimal> = match (&args.declared_total, &args.declared) {
-        (Some(text), _) => Some(parse_declared_total(text)?),
+        (Some(text), _) => Some(parse_declared_total(text, columns.sum.is_some())?),
         (None, Some(path)) => {
             let (file, total) = input::load_declared(
                 path,
                 &locks,
                 args.declared_field.as_deref(),
                 args.declared_row.as_deref(),
+                columns.sum.is_some(),
             )?;
             declared_source = Some(DeclaredInfo {
                 source: file.source.clone(),

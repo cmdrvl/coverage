@@ -8,7 +8,7 @@
 
 use std::cmp::Ordering;
 
-use cmdrvl_core::exact_decimal::ExactDecimal;
+use cmdrvl_core::exact_decimal::{DecimalError, ExactDecimal};
 use num_bigint::{BigInt, Sign};
 
 /// Places kept when a ratio is rounded for the report.
@@ -72,6 +72,22 @@ fn common_mantissas(values: &[&ExactDecimal]) -> Vec<BigInt> {
         .collect()
 }
 
+/// Accumulate exactly before applying the bounds on the final decimal.
+pub(crate) fn algebraic_sum<'a>(
+    values: impl Iterator<Item = &'a ExactDecimal>,
+) -> Result<ExactDecimal, DecimalError> {
+    let mut total = BigInt::default();
+    let mut scale = 0;
+    for (mantissa, own_scale) in values.map(mantissa_and_scale) {
+        if own_scale > scale {
+            total *= pow10(own_scale - scale);
+            scale = own_scale;
+        }
+        total += mantissa * pow10(scale - own_scale);
+    }
+    ExactDecimal::parse(&format!("{total}e-{scale}"))
+}
+
 /// An exact fraction with a positive denominator. Not reduced: only
 /// comparison and rounding are needed.
 #[derive(Debug, Clone)]
@@ -94,12 +110,16 @@ impl Ratio {
         Ratio::new(BigInt::from(numerator), BigInt::from(denominator))
     }
 
-    /// `numerator / denominator`. `denominator` must be positive.
+    /// `numerator / denominator`. `denominator` must be nonzero.
     pub fn of(numerator: &ExactDecimal, denominator: &ExactDecimal) -> Self {
         let mut parts = common_mantissas(&[numerator, denominator]);
         let denominator = parts.pop().unwrap_or_default();
         let numerator = parts.pop().unwrap_or_default();
-        Ratio::new(numerator, denominator)
+        if denominator.sign() == Sign::Minus {
+            Ratio::new(-numerator, -denominator)
+        } else {
+            Ratio::new(numerator, denominator)
+        }
     }
 
     pub fn from_decimal(value: &ExactDecimal) -> Self {
@@ -116,17 +136,22 @@ impl Ratio {
     }
 
     /// Rounded half-up to [`REPORT_PLACES`] places, for display only.
-    /// The ratio must not be negative.
     pub fn rounded(&self) -> f64 {
-        let scaled = &self.numerator * pow10(REPORT_PLACES) * 2 + &self.denominator;
+        let scaled = BigInt::from(self.numerator.magnitude().clone()) * pow10(REPORT_PLACES) * 2
+            + &self.denominator;
         let quotient: BigInt = scaled / (&self.denominator * 2);
         let quotient = quotient.to_string();
         let places = REPORT_PLACES as usize;
         let padded = format!("{quotient:0>width$}", width = places + 1);
         let (int_part, frac_part) = padded.split_at(padded.len() - places);
-        format!("{int_part}.{frac_part}")
-            .parse()
-            .unwrap_or(f64::NAN)
+        let magnitude = format!("{int_part}.{frac_part}")
+            .parse::<f64>()
+            .unwrap_or(f64::NAN);
+        if self.numerator.sign() == Sign::Minus && magnitude != 0.0 {
+            -magnitude
+        } else {
+            magnitude
+        }
     }
 }
 

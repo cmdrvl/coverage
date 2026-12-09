@@ -218,6 +218,11 @@ coverage <OBSERVED> --spec <SPEC> [OPTIONS]
 | `--no-witness` | Do not record the run in the witness ledger. |
 | `--describe`, `--schema`, `--input-schema`, `--version` | Print the operator contract, the report schema, the spec-file schema, the version. |
 
+With schema version 1, set `columns.sum` or `--sum-column COL` to reconcile
+a signed amount against `--declared-total`. A separate `columns.weight`
+still supplies non-negative weights for completeness and concentration.
+Null, non-finite, and malformed sum cells refuse.
+
 Subcommands, all read-only: `capabilities --json`, `robot-docs guide`, `doctor [health|triage|capabilities|robot-docs] [--json]`, `witness <query|last|count>`.
 
 ### Verified Pack inputs

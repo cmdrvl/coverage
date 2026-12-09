@@ -34,6 +34,10 @@ pub struct Args {
     #[arg(long, value_name = "COL")]
     pub weight: Option<String>,
 
+    /// Signed decimal column for reconciliation against a declared total.
+    #[arg(long, value_name = "COL")]
+    pub sum_column: Option<String>,
+
     /// A claimed universe roster, as NAME=PATH. Repeat to bind several.
     #[arg(long, value_name = "NAME=PATH")]
     pub universe: Vec<String>,
@@ -42,7 +46,7 @@ pub struct Args {
     #[arg(long, value_name = "[NAME=]COL[,COL...]")]
     pub universe_key: Vec<String>,
 
-    /// Declared aggregate total the observed weights are measured against.
+    /// Declared aggregate total to reconcile against the sum column or weights.
     #[arg(long, value_name = "DECIMAL", allow_hyphen_values = true)]
     pub declared_total: Option<String>,
 

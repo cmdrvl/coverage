@@ -121,6 +121,7 @@ struct Entity {
     key: Option<Key>,
     status: Status,
     weight: Option<ExactDecimal>,
+    sum_value: Option<ExactDecimal>,
     has_value: bool,
     origins: Vec<Vec<u8>>,
     stratum: Option<Vec<u8>>,
@@ -168,6 +169,7 @@ fn read_observed(
         .collect::<Result<Vec<_>, _>>()?;
     let value = find(table, "value", &columns.value)?;
     let weight = find(table, "weight", &columns.weight)?;
+    let sum_column = find(table, "sum", &columns.sum)?;
     let status = find(table, "canon_status", &columns.canon_status)?;
     let origin = find(table, "origin", &columns.origin)?;
     let claim_id = find(table, "decoding_claim_id", &columns.decoding_claim_id)?;
@@ -270,6 +272,27 @@ fn read_observed(
             }
         };
 
+        let sum_value = sum_column
+            .map(|(index, name)| {
+                let cell = cells[index]
+                    .as_deref()
+                    .ok_or_else(|| bad_cell(INPUT, "sum", name, row, "the sum cell is null"))?;
+                parse_number(cell).map_err(|error| match error {
+                    NumberError::NonFinite => refuse(
+                        RefusalCode::NonFiniteValue,
+                        json!({ "input": INPUT, "role": "sum", "column": name, "row": row + 1 }),
+                    ),
+                    NumberError::NotANumber => bad_cell(
+                        INPUT,
+                        "sum",
+                        name,
+                        row,
+                        "the sum cell is not a plain decimal number",
+                    ),
+                })
+            })
+            .transpose()?;
+
         let has_value = match value {
             None => true,
             Some((index, name)) => match cells[index].as_deref() {
@@ -311,6 +334,7 @@ fn read_observed(
             key,
             status: entity_status,
             weight: entity_weight,
+            sum_value,
             has_value,
             origins: entity_origins,
             stratum: stratum.and_then(|(index, _)| cells[index].clone()),
@@ -521,8 +545,14 @@ pub(crate) fn evaluate_with_universe_keys(
             "a universe or declared total is bound, but the spec has no thresholds.universe to judge it by",
         ));
     }
-    if let (Some(_), Some(thresholds)) = (declared_total, &spec.universe) {
-        if columns.weight.is_none() {
+    if let (Some(declared), Some(thresholds)) = (declared_total, &spec.universe) {
+        if columns.sum.is_none() && (declared.is_zero() || declared.is_negative()) {
+            return Err(crate::memory::bad_denominator(
+                "the declared total must be above zero",
+                json!(declared.to_key_string()),
+            ));
+        }
+        if columns.weight.is_none() && columns.sum.is_none() {
             return Err(bad_spec(
                 "a declared total is bound, but no weight column says what to sum against it",
             ));
@@ -611,6 +641,26 @@ pub(crate) fn evaluate_with_universe_keys(
                 entities.iter().filter_map(|entity| entity.weight.as_ref()),
                 &zero,
             )
+        })
+        .transpose()?;
+    let observed_sum = columns
+        .sum
+        .as_ref()
+        .map(|column| {
+            crate::decimal::algebraic_sum(
+                entities
+                    .iter()
+                    .filter_map(|entity| entity.sum_value.as_ref()),
+            )
+            .map_err(|_| {
+                refuse(
+                    RefusalCode::BadCell,
+                    json!({
+                        "input": "observed", "role": "sum", "column": column,
+                        "problem": "the signed total exceeds the exact decimal bounds",
+                    }),
+                )
+            })
         })
         .transpose()?;
     let bearing_mass = weighted
@@ -771,7 +821,52 @@ pub(crate) fn evaluate_with_universe_keys(
     let mut mass_ratio = None;
     let mut unexplained_gap = None;
     let mut over_coverage_delta = None;
-    if let (Some(declared), Some(mass), Some(thresholds)) =
+    let mut signed_delta = None;
+    let difference = |a: &ExactDecimal, b: &ExactDecimal| {
+        a.checked_sub(b).map_err(|_| {
+            refuse(
+                RefusalCode::BadDenominator,
+                json!({ "problem": "the gap to the declared total is past what exact arithmetic here can hold" }),
+            )
+        })
+    };
+    if let (Some(declared), Some(observed), Some(thresholds)) =
+        (declared_total, &observed_sum, &spec.universe)
+    {
+        let delta = difference(observed, declared)?;
+        let magnitude = delta.to_key_string().trim_start_matches('-').to_owned();
+        signed_delta = Some(delta.to_key_string());
+        if declared.is_zero() {
+            mass_band = Some(if delta.is_zero() {
+                UniverseBand::Complete
+            } else {
+                UniverseBand::Insufficient
+            });
+            unexplained_gap = Some(magnitude);
+            over_coverage_delta = Some("0".to_owned());
+        } else {
+            let ratio = Ratio::of(observed, declared);
+            mass_band = Some(if ratio < Ratio::from_counts(0, 1) {
+                UniverseBand::Insufficient
+            } else if thresholds
+                .over_coverage_max
+                .as_ref()
+                .is_some_and(|max| ratio > Ratio::from_decimal(max))
+            {
+                UniverseBand::OverCoverage
+            } else {
+                roster_band(&ratio, &thresholds.complete_min, &thresholds.partial_min)
+            });
+            mass_ratio = Some(ratio.rounded());
+            if ratio > Ratio::one() {
+                unexplained_gap = Some("0".to_owned());
+                over_coverage_delta = Some(magnitude);
+            } else {
+                unexplained_gap = Some(magnitude);
+                over_coverage_delta = Some("0".to_owned());
+            }
+        }
+    } else if let (Some(declared), Some(mass), Some(thresholds)) =
         (declared_total, &observed_mass, &spec.universe)
     {
         let ratio = Ratio::of(mass, declared);
@@ -785,19 +880,11 @@ pub(crate) fn evaluate_with_universe_keys(
             roster_band(&ratio, &thresholds.complete_min, &thresholds.partial_min)
         });
         mass_ratio = Some(ratio.rounded());
-        let difference = |a: &ExactDecimal, b: &ExactDecimal| {
-            a.checked_sub(b).map(|value| value.to_key_string()).map_err(|_| {
-                refuse(
-                    RefusalCode::BadDenominator,
-                    json!({ "problem": "the gap to the declared total is past what exact arithmetic here can hold" }),
-                )
-            })
-        };
         if mass > declared {
             unexplained_gap = Some("0".to_owned());
-            over_coverage_delta = Some(difference(mass, declared)?);
+            over_coverage_delta = Some(difference(mass, declared)?.to_key_string());
         } else {
-            unexplained_gap = Some(difference(declared, mass)?);
+            unexplained_gap = Some(difference(declared, mass)?.to_key_string());
         }
     }
 
@@ -828,7 +915,14 @@ pub(crate) fn evaluate_with_universe_keys(
         entity_coverage_ratio: governing_metrics.map(|roster| roster.entity_coverage_ratio),
         entity_coverage_interval: governing_metrics.map(|roster| roster.entity_coverage_interval),
         observed_mass: observed_mass.as_ref().map(ExactDecimal::to_key_string),
-        declared_mass: declared_total.map(ExactDecimal::to_key_string),
+        declared_mass: declared_total
+            .filter(|_| columns.sum.is_none())
+            .map(ExactDecimal::to_key_string),
+        observed_sum: observed_sum.as_ref().map(ExactDecimal::to_key_string),
+        declared_sum: declared_total
+            .filter(|_| columns.sum.is_some())
+            .map(ExactDecimal::to_key_string),
+        signed_delta,
         mass_coverage_ratio: mass_ratio,
         unexplained_gap,
         over_coverage_delta,

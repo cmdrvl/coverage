@@ -255,6 +255,8 @@ pub struct ColumnsInfo {
     pub universe_key: Vec<String>,
     pub value: Option<String>,
     pub weight: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sum: Option<String>,
     pub canon_status: Option<String>,
     pub origin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -273,6 +275,7 @@ impl ColumnsInfo {
             key: columns.key.clone(),
             value: columns.value.clone(),
             weight: columns.weight.clone(),
+            sum: columns.sum.clone(),
             canon_status: columns.canon_status.clone(),
             origin: columns.origin.clone(),
             decoding_claim_id: columns.decoding_claim_id.clone(),
@@ -311,6 +314,12 @@ pub struct UniverseMetrics {
     pub entity_coverage_interval: Option<[f64; 2]>,
     pub observed_mass: Option<String>,
     pub declared_mass: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_sum: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declared_sum: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_delta: Option<String>,
     pub mass_coverage_ratio: Option<f64>,
     pub unexplained_gap: Option<String>,
     pub over_coverage_delta: Option<String>,

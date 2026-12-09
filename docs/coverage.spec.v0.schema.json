@@ -27,6 +27,7 @@
         },
         "value": { "type": "string", "minLength": 1, "description": "The value the claim is about. A null cell means the entity carries no value." },
         "weight": { "type": "string", "minLength": 1, "description": "Non-negative balance or weight, a plain decimal." },
+        "sum": { "type": "string", "minLength": 1, "description": "Signed decimal column for exact reconciliation against a declared total." },
         "canon_status": { "type": "string", "minLength": 1, "description": "Column holding resolved, unresolved or ambiguous." },
         "origin": { "type": "string", "minLength": 1, "description": "Origin source ids: a JSON array of strings, or ids separated by | or ;." },
         "decoding_claim_id": { "type": "string", "minLength": 1, "description": "Observed column matched byte-for-byte to claim.v0 claim_id values." },

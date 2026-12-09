@@ -622,6 +622,167 @@ fn example_1_double_counted_notes_are_over_coverage() {
 }
 
 #[test]
+fn signed_reconciliation_preserves_weights_and_reports_exact_residuals() {
+    let sandbox = Sandbox::new();
+    let spec = sandbox.write(
+        "ledger.yaml",
+        spec_yaml(
+            "  key: id\n  weight: w\n  value: label\n  sum: s\n",
+            "  universe:\n    complete_min: 1\n    partial_min: 0.5\n    over_coverage_max: 1.01\n",
+        )
+        .replace("market_estimate", "exact_sum"),
+    );
+    for (declared, a, b, observed, delta, ratio, gap, over, band) in [
+        (
+            "100",
+            "120",
+            "-20",
+            "100",
+            "0",
+            json!(1.0),
+            "0",
+            "0",
+            "COMPLETE",
+        ),
+        (
+            "100",
+            "120",
+            "-25",
+            "95",
+            "-5",
+            json!(0.95),
+            "5",
+            "0",
+            "PARTIAL_KNOWN_MISSING",
+        ),
+        (
+            "0",
+            "50",
+            "-50",
+            "0",
+            "0",
+            Value::Null,
+            "0",
+            "0",
+            "COMPLETE",
+        ),
+        (
+            "0",
+            "50",
+            "-40",
+            "10",
+            "10",
+            Value::Null,
+            "10",
+            "0",
+            "INSUFFICIENT",
+        ),
+        (
+            "-100",
+            "-120",
+            "20",
+            "-100",
+            "0",
+            json!(1.0),
+            "0",
+            "0",
+            "COMPLETE",
+        ),
+        (
+            "-100",
+            "-120",
+            "25",
+            "-95",
+            "5",
+            json!(0.95),
+            "5",
+            "0",
+            "PARTIAL_KNOWN_MISSING",
+        ),
+        (
+            "-100",
+            "-120",
+            "15",
+            "-105",
+            "-5",
+            json!(1.05),
+            "0",
+            "5",
+            "OVER_COVERAGE",
+        ),
+        (
+            "-100",
+            "10",
+            "40",
+            "50",
+            "150",
+            json!(-0.5),
+            "150",
+            "0",
+            "INSUFFICIENT",
+        ),
+    ] {
+        let rows = sandbox.write(
+            "ledger.csv",
+            format!("id,w,label,s\na,120,descriptive,{a}\nb,20,,{b}\n"),
+        );
+        let output = sandbox.run(&[
+            &rows,
+            "--spec",
+            &spec,
+            "--declared-total",
+            declared,
+            "--json",
+            "--no-witness",
+        ]);
+        let report = json(&output);
+        let universe = &report["metrics"]["universe"];
+        assert_eq!(signal(&report, "universe_band"), band);
+        assert_eq!(universe["observed_mass"], "140");
+        assert_eq!(universe["observed_sum"], observed);
+        assert_eq!(universe["declared_sum"], declared);
+        assert_eq!(universe["signed_delta"], delta);
+        assert_eq!(universe["mass_coverage_ratio"], ratio);
+        assert_eq!(universe["unexplained_gap"], gap);
+        assert_eq!(universe["over_coverage_delta"], over);
+        assert_eq!(exit(&output), i32::from(band != "COMPLETE"));
+    }
+}
+
+#[test]
+fn signed_column_override_refuses_invalid_cells_and_negative_weights() {
+    let sandbox = Sandbox::new();
+    let spec = sandbox.write(
+        "ledger.yaml",
+        spec_yaml(
+            "  key: id\n  weight: w\n",
+            "  universe:\n    complete_min: 1\n    partial_min: 0.5\n    over_coverage_max: 1.01\n",
+        ),
+    );
+    for (weight, value, code) in [
+        ("1", "", "E_BAD_CELL"),
+        ("1", "oops", "E_BAD_CELL"),
+        ("1", "NaN", "E_NON_FINITE_VALUE"),
+        ("-1", "-1", "E_NEGATIVE_WEIGHT"),
+    ] {
+        let rows = sandbox.write("ledger.csv", format!("id,w,s\na,{weight},{value}\n"));
+        let output = sandbox.run(&[
+            &rows,
+            "--spec",
+            &spec,
+            "--sum-column",
+            "s",
+            "--declared-total",
+            "-1",
+            "--json",
+            "--no-witness",
+        ]);
+        assert_eq!(exit(&output), 2);
+        assert_eq!(json(&output)["refusal"]["code"], code);
+    }
+}
+
+#[test]
 fn example_1_complete_reconstruction_is_adequate() {
     let sandbox = Sandbox::new();
     let whole = sandbox.write(

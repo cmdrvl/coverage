@@ -107,7 +107,7 @@ fn evaluate_csv(
     }
     let declared_total = options
         .declared_total
-        .map(parse_declared_total)
+        .map(|text| parse_declared_total(text, columns.sum.is_some()))
         .transpose()?;
     Ok(Report::from_evaluation(
         crate::evaluate(&Request {
@@ -169,9 +169,9 @@ pub(crate) fn bad_denominator(problem: &str, seen: Value) -> Refusal {
     )
 }
 
-pub(crate) fn parse_declared_total(text: &str) -> Result<ExactDecimal, Refusal> {
+pub(crate) fn parse_declared_total(text: &str, signed: bool) -> Result<ExactDecimal, Refusal> {
     match parse_number(text.as_bytes()) {
-        Ok(value) if !value.is_negative() && !value.is_zero() => Ok(value),
+        Ok(value) if signed || (!value.is_negative() && !value.is_zero()) => Ok(value),
         Ok(_) => Err(bad_denominator(
             "the declared total must be above zero",
             json!(text),
